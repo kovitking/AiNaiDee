@@ -22,6 +22,7 @@ import {
   evaluateModelComplete,
   applyOverrides,
   getDeviceOverrides,
+  getHardwareOverrides,
   buildSelectOptions,
   DEVICE_CATEGORY_ORDER,
   type HardwareInfo,
@@ -938,6 +939,85 @@ describe("masked GPU renderer", () => {
       gpuSanitized: true, gpuEstimated: true, totalUsableRAM: 16, memoryBandwidth: 55, estimatedVRAM: null,
     });
     expect(evaluateModel(4, hw)).toBe("can-run");
+  });
+
+  // Just enough WebGPU for the benchmarks to run. `latency` is how long the
+  // browser takes to report finished work: ~0 ms in Chromium, 100 ms in Firefox.
+  function fakeGPU(latency: number) {
+    const done = () => latency ? new Promise((r) => setTimeout(r, latency)) : Promise.resolve();
+    const pass = { setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} };
+    vi.stubGlobal("GPUBufferUsage", { STORAGE: 128 });
+    const device = {
+      createShaderModule: () => ({}), createBuffer: () => ({ destroy() {} }), createBindGroup: () => ({}),
+      createComputePipeline: () => ({ getBindGroupLayout: () => ({}) }),
+      createCommandEncoder: () => ({ beginComputePass: () => pass, finish: () => ({}) }),
+      queue: { submit() {}, onSubmittedWorkDone: done }, destroy() {},
+    };
+    return { requestAdapter: async () => ({ info: {}, limits: {}, requestDevice: async () => device }) };
+  }
+
+  it("ignores a benchmark that only measured Firefox's 100 ms polling", async () => {
+    stubBrowser({ renderer: "Radeon HD 3200 Graphics, or similar", vendor: "AMD", gpu: fakeGPU(100) });
+    expect((await detectHardware()).memoryBandwidth).toBe(55);
+  });
+
+  it("still uses the benchmark where completion is reported promptly", async () => {
+    stubBrowser({ renderer: "Radeon HD 3200 Graphics, or similar", vendor: "AMD", gpu: fakeGPU(0) });
+    expect((await detectHardware()).memoryBandwidth).not.toBe(55);
+  });
+
+  it("reports no bandwidth for a hidden card, even with WebGPU", async () => {
+    stubBrowser({
+      renderer: "ANGLE (Intel, Intel(R) Arc(TM) A750 Graphics Direct3D11 vs_5_0 ps_5_0), or similar",
+      vendor: "Google Inc. (Intel)", gpu: fakeGPU(0),
+    });
+    expect(await detectHardware()).toMatchObject({ gpuSanitized: true, memoryBandwidth: null, totalUsableRAM: null });
+  });
+
+  // Firefox reports every Intel Arc as an A750, laptop iGPUs included.
+  it("grades an integrated Arc on shared memory once it is picked", async () => {
+    stubBrowser({
+      renderer: "ANGLE (Intel, Intel(R) Arc(TM) A750 Graphics Direct3D11 vs_5_0 ps_5_0), or similar",
+      vendor: "Google Inc. (Intel)",
+    });
+    const hw = applyOverrides(await detectHardware(), getDeviceOverrides("gpu:Arc 140T")!);
+    expect(hw).toMatchObject({ gpuSanitized: false, memoryBandwidth: 102 });
+    expect(getDisplayName(hw)).toBe("Arc 140T");
+    expect(evaluateModel(4, hw)).toBe("can-run");
+  });
+
+  it("grades a detected integrated GPU on shared memory, not on 0 GB of VRAM", async () => {
+    stubBrowser({
+      renderer: "ANGLE (AMD, AMD Radeon(TM) 780M Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      vendor: "Google Inc. (AMD)", deviceMemory: 8, gpu: fakeGPU(0),
+    });
+    const hw = await detectHardware();
+    expect(hw).toMatchObject({
+      isUnifiedMemory: true, estimatedVRAM: null, totalUsableRAM: 16, systemRAM: null, memoryBandwidth: 89,
+    });
+    // A discrete card picked afterwards must not inherit the shared memory.
+    expect(applyOverrides(hw, getDeviceOverrides("gpu:RTX 4090")!)).toMatchObject({
+      isUnifiedMemory: false, estimatedVRAM: 24, systemRAM: 16,
+    });
+  });
+
+  it("gives every device in the catalog a gradable profile", async () => {
+    stubBrowser({ renderer: "GeForce GTX 980, or similar", vendor: "NVIDIA Corporation" });
+    const hw = await detectHardware();
+    const keys = [
+      ...Object.keys(GPU_DB).map((name) => `gpu:${name}`),
+      ...Object.keys(APPLE_DB).map((name) => `apple:${name}`),
+      ...Object.keys(SBC_DB).map((name) => `sbc:${name}`),
+    ];
+    const ungraded = keys.filter((key) => evaluateModel(1, applyOverrides(hw, getDeviceOverrides(key)!)) === "unknown");
+    expect(ungraded).toEqual([]);
+  });
+
+  it("repairs an integrated GPU saved as 0 GB by an earlier version", () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => JSON.stringify({ device: "gpu:Radeon 780M", ramGB: 0, estimatedVRAM: 0, systemRAM: 16 }),
+    });
+    expect(getHardwareOverrides()).toMatchObject({ device: "gpu:Radeon 780M", ramGB: 16, isUnifiedMemory: true });
   });
 
   it("identifies a masked Mac by measurement instead of as an 8 GB M1", async () => {

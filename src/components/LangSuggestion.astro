@@ -39,6 +39,13 @@ const { href } = Astro.props;
   </button>
 </div>
 
+<style is:global>
+  /* Room to scroll the end of the footer clear of the bar. */
+  body:has(#lang-suggestion:not([hidden])) {
+    padding-bottom: 5rem;
+  }
+</style>
+
 <script>
   const DISMISSED_KEY = "ainaidee-lang-suggestion-dismissed";
 

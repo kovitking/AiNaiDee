@@ -103,7 +103,7 @@ Package manager is **pnpm**, pinned to `11.1.3` via `packageManager`. Do not use
 | `pnpm build` | ~30s; emits `dist/client` + `dist/server/entry.mjs` |
 | `node dist/server/entry.mjs` | run the built site; `HOST` and `PORT` env, defaults `:4321` |
 | `pnpm preview` | serve the production build |
-| `pnpm test` | vitest, 340 tests across 11 files, ~1.5s |
+| `pnpm test` | vitest, 351 tests across 11 files, ~1.5s |
 | `pnpm packages:typecheck` | tsc on both workspace packages, <1s |
 | `pnpm check` | `astro check` over `src/`, `scripts/`, `tests/` — ~15s. **This is the only thing that typechecks `.astro` files and `src/**/*.ts`**; `packages:typecheck` covers neither |
 | `pnpm packages:build` | compiles `packages/compatibility` + `packages/models` to `dist/`, ~1.5s (not `runai`) |
@@ -149,7 +149,7 @@ Data refresh scripts hit external APIs and rewrite committed JSON, so run them o
 pnpm scrape                          # HuggingFace model stats -> src/data/hf-stats.json
 pnpm fetch:readmes                   # Ollama readmes -> src/data/ollama-readmes.json
 pnpm exec tsx scripts/fetch-gguf-sizes.ts   # real GGUF sizes -> packages/models/src/gguf-sizes.json
-pnpm exec tsx scripts/fetch-hf-stats.ts
+pnpm exec tsx --conditions=development scripts/fetch-hf-stats.ts   # reads package src, not a stale dist
 pnpm exec tsx scripts/fetch-licenses.ts
 ```
 
@@ -200,6 +200,12 @@ M1, or similar" for every Mac). `isSanitizedRenderer()` catches those: Macs go t
 measured identification as Safari, integrated placeholders get a conservative shared-memory profile
 (`gpuEstimated`), and discrete ones stay ungraded (`gpuSanitized`, status `unknown`) while the UI
 asks the visitor to pick a GPU. Never let a masked name reach `matchGPU()`.
+Firefox also reports finished WebGPU work only every 100 ms, so a timing there measures the poll
+interval, not the GPU (it read ~22 GB/s on any card). `canTimeGPUWork()` guards both benchmarks.
+
+Integrated GPUs are `vram: 0` in `GPU_DB` and become `isUnifiedMemory`: `estimatedVRAM` is `null` and
+`totalUsableRAM` is system RAM (16 GB until the visitor changes it). Passing the 0 through as VRAM
+grades every model `?`.
 
 Hardware support lives in lookup tables, not in detection logic — extend `GPU_DB` (discrete GPUs),
 `APPLE_DB` (Apple Silicon unified memory), `MOBILE_GPU_DB` (Adreno/Mali/Immortalis) or `SBC_DB`
@@ -208,7 +214,7 @@ Hardware support lives in lookup tables, not in detection logic — extend `GPU_
 
 ### Model catalog — `packages/models/src/index.ts`
 
-196 models (as of the 2026-12-29 upstream sync), each a one-line entry in the `STATIC_MODELS` array (the README's "68+" is stale). The
+202 models (2026-12-29: upstream sync plus six Thai models), each a one-line entry in the `STATIC_MODELS` array (the README's "68+" is stale). The
 module is longer than a headcount implies because sizes are **derived, not hand-written**:
 
 - `makeQuants(paramsB)` generates all 7 quantization levels (Q2_K → F16) from the parameter count,
@@ -240,6 +246,11 @@ speed term, which graded a comfortable fit as D; that divergence is intentional 
 `evaluateModelComplete` call, or a diffusion model silently falls back to the LLM path. Decision
 models (`useCase: ["decision"]`) take the same fit-only path: `getMemoryProfile()` derives
 `"decision"` for them, because one forward pass has no tok/s either.
+
+**Variants** — `variantOf` names the catalog model that an entry is a repackaged or weight-edited build
+of (the Centillex `-TH` and `Wisp` builds). They are listed and graded normally but never become home
+page picks, otherwise one model fills several of the three slots. A real fine-tune (Typhoon, OpenThai) is
+its own model, not a variant. `ocr`-tagged models are skipped by the picks too, like decision models.
 
 **`url` is the lab's own page; `ggufRepo` is where the GGUF files live.** `scripts/fetch-gguf-sizes.ts`
 reads `ggufRepo` first, so a community quant repo belongs there and never in `url`. A new `license`
@@ -464,7 +475,8 @@ out of. Two consequences worth knowing before editing the script:
 - Picks are ranked by **capability, not score**. `computeScore()` measures how *comfortably* a
   model runs, so sorting by it recommends TinyLlama 1.1B over Llama 3.1 8B. The fit test already
   discards what cannot run, so the ranking is: `can-run` before `tight`, then most parameters, then
-  score as a tie-break. Do not "fix" this back to a score sort.
+  score and the newer release as tie-breaks. Do not "fix" this back to a score sort. Parameters come from
+  `getRankingParamsBillions()`, which discounts a default quant below 4 bits (only Bonsai 27B today).
 
 ### Other pieces
 
@@ -474,8 +486,8 @@ out of. Two consequences worth knowing before editing the script:
 - **OG images** are generated at build time with satori + resvg (`src/lib/og.ts`,
   `src/pages/og/[id].jpg.ts`) — one per model, which is most of the 27s build.
 - **Provider logos** (`src/components/ProviderLogo.astro`) map a model's `provider` string to an SVG
-  in `src/icons/companies/`, falling back to the provider's initial (only `LG AI` and `Community`
-  still do). Twenty of those SVGs came from upstream; the three for the Thai/SEA labs this fork added
+  in `src/icons/companies/`, falling back to the provider's initial (`LG AI`, `Community`, `Centillex` and
+  `iApp Technology` still do). Twenty of those SVGs came from upstream; the three for the Thai/SEA labs this fork added
   were made here, because none of those labs publishes a square SVG glyph — **`docs/brand-marks.md`
   records where each one came from and what was changed, and is the thing to read before touching
   them.** Verify any change at **14px on the dark theme**; 240px proves nothing. **Its CSS must live

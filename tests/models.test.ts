@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { models, getDefaultQuantIndex, getEvaluationOptions, getLicenseTier, getLineageSuccessor, isCommercialLicense, isCurrentInLineage } from "../src/data/models";
+import { models, getDefaultQuantIndex, getEvaluationOptions, getLicenseTier, getLineageSuccessor, getRankingParamsBillions, isCommercialLicense, isCurrentInLineage } from "../src/data/models";
 import { getLicenseByName } from "../src/data/licenses";
 import { evaluateModelComplete, type HardwareInfo } from "../src/lib/hardware";
 
@@ -187,6 +187,38 @@ describe("decision models", () => {
   });
 });
 
+describe("Thai builds and OCR models", () => {
+  it("points every variantOf at a different model in the catalog", () => {
+    const variants = models.filter((m) => m.variantOf);
+    expect(variants.map((m) => m.id).sort()).toEqual([
+      "muse-glimmer-1.5-30b-th", "openthai2.2-35b-a3b-wisp", "qwen4-35b-a3b-th",
+    ]);
+    for (const m of variants) {
+      expect(m.variantOf).not.toBe(m.id);
+      expect(byId(m.variantOf!).paramsBillions, m.id).toBe(m.paramsBillions);
+    }
+  });
+
+  it("offers only the levels these repos publish", () => {
+    const levels = (id: string) => byId(id).quants.map((q) => q.name);
+    expect(levels("muse-glimmer-1.5-30b-th")).toEqual(["Q4_K"]);
+    expect(levels("qwen4-35b-a3b-th")).toEqual(["Q4_K_M"]);
+    expect(levels("openthai2.2-35b-a3b-wisp")).toEqual(["Q4_K_M"]);
+    expect(levels("typhoon-ocr2-2b")).toEqual(["Q4_K_M", "Q8_0", "F16"]);
+  });
+
+  it("tags OCR models as vision but never as chat, and prefers the newer one", () => {
+    const ocr = models.filter((m) => m.useCase.includes("ocr"));
+    expect(ocr.map((m) => m.id).sort()).toEqual(["typhoon-ocr1.5-2b", "typhoon-ocr2-2b"]);
+    for (const m of ocr) {
+      expect(m.useCase).toContain("vision");
+      expect(m.useCase).not.toContain("chat");
+    }
+    expect(isCurrentInLineage(byId("typhoon-ocr2-2b"), models)).toBe(true);
+    expect(isCurrentInLineage(byId("typhoon-ocr1.5-2b"), models)).toBe(false);
+  });
+});
+
 describe("default quant", () => {
   it("is Q4_K_M for every model that offers it, whatever its position", () => {
     for (const model of models) {
@@ -199,6 +231,15 @@ describe("default quant", () => {
   it("falls back to the first level when Q4_K_M is not offered", () => {
     const [first] = models[0]!.quants;
     expect(getDefaultQuantIndex({ quants: [{ ...first!, name: "Q1_0" }] })).toBe(0);
+  });
+
+  it("ranks 1-bit weights below a full-size model of the same parameter count", () => {
+    const rank = (id: string) => getRankingParamsBillions(models.find((m) => m.id === id)!);
+    expect(rank("bonsai-27b")).toBeCloseTo(6.75);
+    expect(rank("bonsai-27b")).toBeLessThan(rank("gemma3-12b"));
+    // Everything else is graded at 4 bits and keeps its real parameter count.
+    const discounted = models.filter((m) => getRankingParamsBillions(m) !== m.paramsBillions).map((m) => m.id);
+    expect(discounted).toEqual(["bonsai-27b"]);
   });
 
   // These list only Q4_K_M/Q6_K/Q8_0, so the third level is Q8_0. Grading that

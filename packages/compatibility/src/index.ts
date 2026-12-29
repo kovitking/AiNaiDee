@@ -23,6 +23,11 @@ export interface HardwareInfo {
   webgpuDevice: string | null;
   webgpuArch: string | null;
   isAppleSilicon: boolean;
+  /**
+   * Shared memory that is not Apple Silicon: integrated GPUs and SBCs. There is
+   * no VRAM figure; `totalUsableRAM` holds the system RAM they draw from.
+   */
+  isUnifiedMemory?: boolean;
   totalUsableRAM: number | null;
   platform: string | null;
   cpuBenchmark: number | null;
@@ -843,6 +848,21 @@ async function requestBenchmarkDevice(adapter: any): Promise<any> {
   return (fresh ?? adapter).requestDevice();
 }
 
+/**
+ * Whether `onSubmittedWorkDone` resolves promptly enough to time GPU work with.
+ *
+ * Firefox only polls for completion every 100 ms, so even an empty submission
+ * takes that long and both benchmarks below would measure the poll interval: the
+ * copy benchmark reports ~22 GB/s for any GPU (measured on Firefox 162). Call it
+ * right after awaiting other work, so the wait starts at the top of an interval.
+ */
+async function canTimeGPUWork(device: any): Promise<boolean> {
+  const start = performance.now();
+  device.queue.submit([device.createCommandEncoder().finish()]);
+  await device.queue.onSubmittedWorkDone();
+  return performance.now() - start < 25;
+}
+
 async function estimateGPUCores(adapter: any, vendor: string | null): Promise<number | null> {
   try {
     const device = await requestBenchmarkDevice(adapter);
@@ -893,6 +913,10 @@ async function estimateGPUCores(adapter: any, vendor: string | null): Promise<nu
 
     // Warmup pass
     await dispatch();
+    if (!(await canTimeGPUWork(device))) {
+      device.destroy();
+      return null;
+    }
 
     // Timed pass
     const start = performance.now();
@@ -968,6 +992,10 @@ async function estimateBandwidthFromWebGPU(adapter: any): Promise<number | null>
 
     submit();
     await device.queue.onSubmittedWorkDone();
+    if (!(await canTimeGPUWork(device))) {
+      device.destroy();
+      return null;
+    }
 
     const passes = 10;
     const start = performance.now();
@@ -1199,6 +1227,7 @@ export async function detectHardware(): Promise<HardwareInfo> {
   // measured identification as Safari's nameless "Apple GPU" below.
   const maskedGpu = sanitized && !gpuMatch && !deferAppleId;
   let gpuEstimated = false;
+  let isUnifiedMemory = false;
 
   let totalUsableRAM: number | null = null;
   let estimatedVRAM: number | null = null;
@@ -1225,6 +1254,13 @@ export async function detectHardware(): Promise<HardwareInfo> {
     totalUsableRAM = appleMatch.ram;
     memoryBandwidth = appleMatch.bw;
     gpuCores = appleMatch.gpuCores;
+  } else if (gpuMatch && gpuMatch.vram === 0 && !parsedVRAM) {
+    // Integrated GPUs have no VRAM of their own; 0 GB would grade nothing.
+    // Browsers may cap deviceMemory at 8, so 8 is read as 16 like systemRAM below.
+    isUnifiedMemory = true;
+    memoryBandwidth = gpuMatch.bw;
+    gpuCores = gpuMatch.cores;
+    totalUsableRAM = deviceMemory == null || deviceMemory === 8 ? 16 : deviceMemory;
   } else if (gpuMatch) {
     estimatedVRAM = parsedVRAM ?? gpuMatch.vram;
     memoryBandwidth = gpuMatch.bw;
@@ -1238,6 +1274,7 @@ export async function detectHardware(): Promise<HardwareInfo> {
         : deviceMemory;
       memoryBandwidth = fallback.bandwidth;
       gpuEstimated = true;
+      isUnifiedMemory = true;
     }
     // Otherwise leave memory unknown. Grading against system RAM would answer
     // for a CPU-only machine when there is a discrete card we cannot name.
@@ -1255,7 +1292,7 @@ export async function detectHardware(): Promise<HardwareInfo> {
   }
 
   // Fallback: estimate VRAM via WebGPU maxBufferSize for discrete desktop GPUs
-  if (!estimatedVRAM && !isApple && !isMobile && !maskedGpu && webgpuInfo.adapter) {
+  if (!estimatedVRAM && !isApple && !isMobile && !isUnifiedMemory && !maskedGpu && webgpuInfo.adapter) {
     const webgpuVRAM = estimateVRAMFromWebGPU(webgpuInfo.adapter);
     if (webgpuVRAM) {
       estimatedVRAM = webgpuVRAM;
@@ -1264,12 +1301,13 @@ export async function detectHardware(): Promise<HardwareInfo> {
   }
 
   // Fallback chain for bandwidth estimation:
+  // Skipped for a masked GPU we have no profile for: with no known VRAM to pair
+  // it with, a bandwidth figure means nothing.
   // 1. WebGPU copy benchmark (most accurate; also refines the masked-GPU fallback)
-  if ((!memoryBandwidth || gpuEstimated) && webgpuInfo.adapter) {
+  if ((maskedGpu ? gpuEstimated : !memoryBandwidth) && webgpuInfo.adapter) {
     memoryBandwidth = (await estimateBandwidthFromWebGPU(webgpuInfo.adapter)) ?? memoryBandwidth;
   }
-  // 2. WebGL2 texture-read benchmark. Skipped for masked GPUs, like the heuristic
-  // below: with no known VRAM to pair it with, a bandwidth figure means nothing.
+  // 2. WebGL2 texture-read benchmark
   if (!memoryBandwidth && !maskedGpu) {
     memoryBandwidth = estimateBandwidthFromWebGL();
   }
@@ -1308,7 +1346,7 @@ export async function detectHardware(): Promise<HardwareInfo> {
   // Apple Silicon: unified memory, no offloading possible
   // navigator.deviceMemory caps at 8 — we can only distinguish ≥8 GB vs <8 GB
   let systemRAM: number | null;
-  if (isApple || isMobile) {
+  if (isApple || isMobile || isUnifiedMemory) {
     systemRAM = null;
   } else if (deviceMemory != null) {
     systemRAM = deviceMemory >= 8 ? 16 : 4;
@@ -1331,6 +1369,7 @@ export async function detectHardware(): Promise<HardwareInfo> {
     webgpuDevice: webgpuInfo.device,
     webgpuArch: webgpuInfo.arch,
     isAppleSilicon: isApple,
+    isUnifiedMemory,
     totalUsableRAM,
     platform,
     cpuBenchmark,
@@ -1601,13 +1640,17 @@ export interface HardwareOverrides {
   gpuCores?: number;
   isAppleSilicon?: boolean;
   isMobile?: boolean;
+  isUnifiedMemory?: boolean;
   estimatedVRAM?: number | null;
 }
 
 export function getHardwareOverrides(): HardwareOverrides {
   try {
     const raw = localStorage.getItem(HW_OVERRIDE_KEY);
-    return raw ? JSON.parse(raw) : {};
+    const stored: HardwareOverrides = raw ? JSON.parse(raw) : {};
+    // Integrated GPUs used to be saved as 0 GB of VRAM, which grades nothing.
+    if (stored.ramGB === 0 && stored.device) return getDeviceOverrides(stored.device) ?? stored;
+    return stored;
   } catch {
     return {};
   }
@@ -1623,6 +1666,7 @@ export function saveHardwareOverrides(overrides: HardwareOverrides): void {
     if (overrides.gpuCores !== undefined) clean.gpuCores = overrides.gpuCores;
     if (overrides.isAppleSilicon !== undefined) clean.isAppleSilicon = overrides.isAppleSilicon;
     if (overrides.isMobile !== undefined) clean.isMobile = overrides.isMobile;
+    if (overrides.isUnifiedMemory !== undefined) clean.isUnifiedMemory = overrides.isUnifiedMemory;
     if (overrides.estimatedVRAM !== undefined) clean.estimatedVRAM = overrides.estimatedVRAM;
     if (Object.keys(clean).length === 0) {
       localStorage.removeItem(HW_OVERRIDE_KEY);
@@ -1641,14 +1685,23 @@ export function applyOverrides(hw: HardwareInfo, overrides?: HardwareOverrides):
     result.gpuSanitized = false;
     result.gpuEstimated = false;
   }
+  // Name the picked device, not the one that was detected (or hidden).
+  if (o.device && getDeviceOverrides(o.device)) {
+    const name = o.device.slice(o.device.indexOf(":") + 1);
+    result.deviceName = o.device.startsWith("apple:")
+      ? "Apple " + name.split(" ").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ")
+      : name;
+  }
   if (o.isAppleSilicon !== undefined) result.isAppleSilicon = o.isAppleSilicon;
   if (o.isMobile !== undefined) result.isMobile = o.isMobile;
+  if (o.isUnifiedMemory !== undefined) result.isUnifiedMemory = o.isUnifiedMemory;
   if (o.estimatedVRAM !== undefined) result.estimatedVRAM = o.estimatedVRAM;
   if (o.ramGB !== undefined) {
     result.ramGB = o.ramGB;
     result.totalUsableRAM = o.ramGB;
   }
   if (o.systemRAM !== undefined) result.systemRAM = o.systemRAM;
+  if (result.isUnifiedMemory) result.systemRAM = null;
   if (o.memoryBandwidth !== undefined) result.memoryBandwidth = o.memoryBandwidth;
   if (o.gpuCores !== undefined) result.gpuCores = o.gpuCores;
   return result;
@@ -1666,6 +1719,7 @@ export function getDeviceOverrides(deviceKey: string): HardwareOverrides | null 
       gpuCores: data.gpuCores,
       isAppleSilicon: true,
       isMobile: false,
+      isUnifiedMemory: false,
       estimatedVRAM: null,
     };
   }
@@ -1673,6 +1727,18 @@ export function getDeviceOverrides(deviceKey: string): HardwareOverrides | null 
     const name = deviceKey.slice(4);
     const data = GPU_DB[name];
     if (!data) return null;
+    if (data.vram === 0) {
+      return {
+        device: deviceKey,
+        ramGB: 16,
+        memoryBandwidth: data.bw,
+        gpuCores: data.cores,
+        isAppleSilicon: false,
+        isMobile: false,
+        isUnifiedMemory: true,
+        estimatedVRAM: null,
+      };
+    }
     return {
       device: deviceKey,
       ramGB: data.vram,
@@ -1680,6 +1746,7 @@ export function getDeviceOverrides(deviceKey: string): HardwareOverrides | null 
       gpuCores: data.cores,
       isAppleSilicon: false,
       isMobile: false,
+      isUnifiedMemory: false,
       estimatedVRAM: data.vram,
       systemRAM: 16,
     };
@@ -1694,6 +1761,7 @@ export function getDeviceOverrides(deviceKey: string): HardwareOverrides | null 
       memoryBandwidth: data.bw,
       isAppleSilicon: false,
       isMobile: true,
+      isUnifiedMemory: false,
     };
   }
   if (deviceKey.startsWith("sbc:")) {
@@ -1706,6 +1774,7 @@ export function getDeviceOverrides(deviceKey: string): HardwareOverrides | null 
       memoryBandwidth: data.bw,
       isAppleSilicon: false,
       isMobile: false,
+      isUnifiedMemory: true,
       estimatedVRAM: null,
     };
   }

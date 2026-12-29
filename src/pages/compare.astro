@@ -215,6 +215,7 @@ const compareURL = new URL("/compare", Astro.site).href;
       webgpuDevice: null,
       webgpuArch: null,
       isAppleSilicon: overrides.isAppleSilicon ?? false,
+      isUnifiedMemory: overrides.isUnifiedMemory ?? false,
       totalUsableRAM: overrides.ramGB ?? null,
       platform: null,
       cpuBenchmark: null,
@@ -237,7 +238,7 @@ const compareURL = new URL("/compare", Astro.site).href;
   function renderSpecs(container: HTMLElement, deviceKey: string, hw: HardwareInfo) {
     const label = getDeviceLabel(deviceKey);
     const parts: string[] = [`<strong class="text-primary">${label}</strong>`];
-    if (hw.ramGB) parts.push(`${hw.ramGB} GB ${hw.isAppleSilicon ? "Unified" : "VRAM"}`);
+    if (hw.ramGB) parts.push(`${hw.ramGB} GB ${hw.isAppleSilicon ? "Unified" : hw.isUnifiedMemory ? "shared RAM" : "VRAM"}`);
     if (hw.memoryBandwidth) parts.push(`~${hw.memoryBandwidth} GB/s`);
     if (hw.gpuCores) parts.push(`${hw.gpuCores.toLocaleString()} cores`);
     if (hw.gpuSanitized) parts.push("pick your GPU from the list above for real results");

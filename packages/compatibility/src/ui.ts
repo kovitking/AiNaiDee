@@ -79,7 +79,7 @@ export function buildGroupedDeviceOptions(): Record<string, DeviceOption[]> {
   for (const [name, data] of Object.entries(GPU_DB)) {
     const cat = getGPUCategory(name);
     if (!grouped[cat]) grouped[cat] = [];
-    grouped[cat].push({ value: `gpu:${name}`, label: `${name} (${data.vram} GB)` });
+    grouped[cat].push({ value: `gpu:${name}`, label: data.vram ? `${name} (${data.vram} GB)` : name });
   }
 
   for (const [name, data] of Object.entries(MOBILE_GPU_DB)) {

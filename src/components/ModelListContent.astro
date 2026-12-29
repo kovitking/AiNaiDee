@@ -6,6 +6,7 @@ import {
   getDefaultQuantIndex,
   getMemoryProfile,
   isCommercialLicense,
+  getRankingParamsBillions,
   isCurrentInLineage,
   LICENSE_LIST,
 } from "@/data/models"
@@ -98,6 +99,7 @@ const scriptI18n = {
   capacityDiscrete: t("modelList.capacityDiscrete"),
   customDevice: t("modelList.customDevice"),
   sysramTooltipApple: t("modelList.sysramTooltipApple"),
+  sysramTooltipShared: t("modelList.sysramTooltipShared"),
   sysramTooltipOther: t("modelList.sysramTooltipOther"),
   webgpuSupported: t("modelList.webgpuSupported"),
   webgpuUnsupported: t("modelList.webgpuUnsupported"),
@@ -402,6 +404,7 @@ function ctxLabel(n: number): string {
       <option value="code">{useCaseLabel(["code"], lang)}</option>
       <option value="reasoning">{useCaseLabel(["reasoning"], lang)}</option>
       <option value="vision">{useCaseLabel(["vision"], lang)}</option>
+      <option value="ocr">{useCaseLabel(["ocr"], lang)}</option>
       <option value="image">{useCaseLabel(["image"], lang)}</option>
       <option value="video">{useCaseLabel(["video"], lang)}</option>
       <option value="decision">{useCaseLabel(["decision"], lang)}</option>
@@ -478,6 +481,7 @@ function ctxLabel(n: number): string {
               data-quants={JSON.stringify(model.quants)}
               data-selected-quant={getDefaultQuantIndex(model)}
               data-params={model.paramsBillions}
+              data-rank-params={getRankingParamsBillions(model)}
               data-active-params={getActiveParamsBillions(model)}
               data-memory-profile={getMemoryProfile(model)}
               data-arch={model.architecture}
@@ -485,7 +489,7 @@ function ctxLabel(n: number): string {
               data-provider={model.provider}
               data-context={model.contextLength}
               data-release={model.releaseDate || ""}
-              data-current={isCurrentInLineage(model, models) ? "true" : "false"}
+              data-current={isCurrentInLineage(model, models) && !model.variantOf ? "true" : "false"}
               data-featured="true"
               data-license={model.license || ""}
               data-commercial={
@@ -601,6 +605,7 @@ function ctxLabel(n: number): string {
               data-quants={JSON.stringify(model.quants)}
               data-selected-quant={getDefaultQuantIndex(model)}
               data-params={model.paramsBillions}
+              data-rank-params={getRankingParamsBillions(model)}
               data-active-params={getActiveParamsBillions(model)}
               data-memory-profile={getMemoryProfile(model)}
               data-arch={model.architecture}
@@ -608,7 +613,7 @@ function ctxLabel(n: number): string {
               data-provider={model.provider}
               data-context={model.contextLength}
               data-release={model.releaseDate || ""}
-              data-current={isCurrentInLineage(model, models) ? "true" : "false"}
+              data-current={isCurrentInLineage(model, models) && !model.variantOf ? "true" : "false"}
               data-license={model.license || ""}
               data-commercial={
                 isCommercialLicense(model.license) ? "true" : "false"
@@ -781,6 +786,7 @@ function ctxLabel(n: number): string {
     capacityDiscrete: string
     customDevice: string
     sysramTooltipApple: string
+    sysramTooltipShared: string
     sysramTooltipOther: string
     webgpuSupported: string
     webgpuUnsupported: string
@@ -936,7 +942,7 @@ function ctxLabel(n: number): string {
       return hw.totalUsableRAM ?? Math.round((hw.ramGB ?? 0) * 0.75)
     }
     // Same shared-memory budget evaluateModel() applies when there is no VRAM figure.
-    if (hw.gpuEstimated) return Math.round((hw.totalUsableRAM ?? 0) * 0.7)
+    if (hw.isUnifiedMemory) return Math.round((hw.totalUsableRAM ?? 0) * 0.7)
     return hw.estimatedVRAM ?? 0
   }
 
@@ -950,7 +956,7 @@ function ctxLabel(n: number): string {
     if (hw.gpuEstimated) {
       return fillTemplate(I18N.capacityMaskedEstimate, { ram: hw.totalUsableRAM ?? "—" })
     }
-    if (hw.isAppleSilicon) {
+    if (hw.isAppleSilicon || hw.isUnifiedMemory) {
       return fillTemplate(I18N.capacityUnified, {
         ram: hw.ramGB ?? hw.totalUsableRAM ?? "—",
         usable,
@@ -1029,7 +1035,7 @@ function ctxLabel(n: number): string {
     if (sysramContainer && sysramSelect) {
       if (hw.isMobile) {
         sysramContainer.classList.add("hidden")
-      } else if (hw.isAppleSilicon) {
+      } else if (hw.isAppleSilicon || hw.isUnifiedMemory) {
         sysramContainer.classList.remove("hidden")
         sysramSelect.innerHTML = ""
         const opt = document.createElement("option")
@@ -1040,7 +1046,10 @@ function ctxLabel(n: number): string {
         sysramSelect.classList.add("opacity-50", "cursor-not-allowed")
         fitSelectWidth(sysramSelect)
         if (sysramTooltip) {
-          sysramTooltip.setAttribute("data-tooltip", I18N.sysramTooltipApple)
+          sysramTooltip.setAttribute(
+            "data-tooltip",
+            hw.isAppleSilicon ? I18N.sysramTooltipApple : I18N.sysramTooltipShared,
+          )
         }
       } else {
         sysramContainer.classList.remove("hidden")
@@ -1198,6 +1207,7 @@ function ctxLabel(n: number): string {
       }
       saveHardwareOverrides(overrides)
       currentHW = applyOverrides(detectedHW, overrides)
+      updateHardwarePanel(currentHW)
       updateAllRows(currentHW)
     }
 
@@ -1335,7 +1345,8 @@ function ctxLabel(n: number): string {
     for (const [grade, count] of Object.entries(counts)) {
       $("#count-" + grade.toLowerCase())!.textContent = String(count)
     }
-    $("#summary-bar")!.classList.remove("invisible")
+    // "0 too heavy" would be a verdict, and nothing has been graded yet.
+    $("#summary-bar")!.classList.toggle("invisible", needsGpuChoice(currentHW))
   }
 
   function updateVerdict() {
@@ -1417,9 +1428,12 @@ function ctxLabel(n: number): string {
           // score typed questions instead of writing text — never a pick for
           // "can I run a vision/chat model?".
           if (uses.includes("decision")) return false
+          // OCR models only parse pages, so they are not that answer either.
+          if (uses.includes("ocr")) return false
           // Never recommend a model the catalog itself supersedes: Gemma 2 27B
           // is not the answer when Gemma 3 27B is right there. Computed
-          // server-side into data-current via isCurrentInLineage().
+          // server-side into data-current via isCurrentInLineage(), together
+          // with variantOf (a rebuild of a model that is already listed).
           if (row.dataset.current === "false") return false
           const status = row.dataset.status
           return status === "can-run" || status === "tight"
@@ -1429,7 +1443,9 @@ function ctxLabel(n: number): string {
         // Llama 3.1 8B on a 16GB Mac — the opposite of a recommendation. The
         // fit test above has already thrown out anything that does not run, so
         // among survivors the biggest model is the best answer: prefer
-        // can-run over tight, then most parameters, then score as a tie-break.
+        // can-run over tight, then most parameters (discounted for sub-4-bit
+        // weights, see getRankingParamsBillions), then score and finally the
+        // newer release as tie-breaks.
         .sort((a, b) => {
           const rowA = a.querySelector<HTMLElement>("[data-model-id]")
           const rowB = b.querySelector<HTMLElement>("[data-model-id]")
@@ -1437,13 +1453,14 @@ function ctxLabel(n: number): string {
             r?.dataset.status === "can-run" ? 0 : 1
           const fitDiff = fit(rowA) - fit(rowB)
           if (fitDiff !== 0) return fitDiff
-          const pa = parseFloat(rowA?.dataset.params || "0")
-          const pb = parseFloat(rowB?.dataset.params || "0")
+          const pa = parseFloat(rowA?.dataset.rankParams || "0")
+          const pb = parseFloat(rowB?.dataset.rankParams || "0")
           if (pa !== pb) return pb - pa
-          return (
+          const scoreDiff =
             parseInt(rowB?.dataset.score || "0") -
             parseInt(rowA?.dataset.score || "0")
-          )
+          if (scoreDiff !== 0) return scoreDiff
+          return (rowB?.dataset.release || "").localeCompare(rowA?.dataset.release || "")
         })
         .slice(0, PICK_LIMIT)
 
@@ -1554,7 +1571,8 @@ function ctxLabel(n: number): string {
       links.forEach((link) => {
         const row = link.querySelector<HTMLElement>("[data-model-id]")
         if (row) {
-          row.style.animationDelay = `${animIdx * 25}ms`
+          // Capped: at 25 ms a row, the last of 200 would stay invisible for 5 s.
+          row.style.animationDelay = `${Math.min(animIdx, 20) * 25}ms`
           row.classList.add("fade-in")
         }
         grid.appendChild(link)
@@ -1737,7 +1755,9 @@ function ctxLabel(n: number): string {
       const deviceOverrides = getDeviceOverrides(urlDeviceKey)
       if (deviceOverrides) {
         const prev = getHardwareOverrides()
-        if (prev.systemRAM !== undefined)
+        // Reloading the page of the device already picked keeps the visitor's edits.
+        if (prev.device === urlDeviceKey) Object.assign(deviceOverrides, prev)
+        else if (prev.systemRAM !== undefined)
           deviceOverrides.systemRAM = prev.systemRAM
         saveHardwareOverrides(deviceOverrides)
       }

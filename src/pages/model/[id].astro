@@ -979,8 +979,11 @@ const USE_CASE_ICONS: Record<string, any> = {
 
       let sysramRow = ""
       if (!hw.isMobile) {
-        if (hw.isAppleSilicon) {
-          sysramRow = `<div class="flex items-center justify-between"><span class="text-muted" data-tooltip="Unified memory — Apple Silicon shares RAM between CPU and GPU. No separate system RAM available for offloading" data-tooltip-pos="bottom" tabindex="0" style="cursor:help">RAM</span><span class="text-primary opacity-50">${hw.totalUsableRAM ?? "—"} GB</span></div>`
+        if (hw.isAppleSilicon || hw.isUnifiedMemory) {
+          const sharedTooltip = hw.isAppleSilicon
+            ? "Unified memory — Apple Silicon shares RAM between CPU and GPU. No separate system RAM available for offloading"
+            : "Integrated graphics share the system RAM. Set how much RAM you have in the VRAM box"
+          sysramRow = `<div class="flex items-center justify-between"><span class="text-muted" data-tooltip="${sharedTooltip}" data-tooltip-pos="bottom" tabindex="0" style="cursor:help">RAM</span><span class="text-primary opacity-50">${hw.totalUsableRAM ?? "—"} GB</span></div>`
         } else {
           const raw = detectedHW.deviceMemoryRaw
           const isGte8 = raw === null || raw >= 8

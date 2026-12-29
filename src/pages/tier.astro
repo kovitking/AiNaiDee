@@ -409,7 +409,7 @@ const tierURL = new URL("/tier", Astro.site).href;
     if (sysramGroup && sysramSelect) {
       if (hw.isMobile) {
         sysramGroup.classList.add("hidden");
-      } else if (hw.isAppleSilicon) {
+      } else if (hw.isAppleSilicon || hw.isUnifiedMemory) {
         sysramGroup.classList.remove("hidden");
         sysramSelect.innerHTML = "";
         const opt = document.createElement("option");
@@ -420,7 +420,9 @@ const tierURL = new URL("/tier", Astro.site).href;
         sysramSelect.classList.add("opacity-50", "cursor-not-allowed");
         fitSelectWidth(sysramSelect);
         if (sysramLabel) {
-          sysramLabel.setAttribute("data-tooltip", "Unified memory — Apple Silicon shares RAM between CPU and GPU. No separate system RAM available for offloading");
+          sysramLabel.setAttribute("data-tooltip", hw.isAppleSilicon
+            ? "Unified memory — Apple Silicon shares RAM between CPU and GPU. No separate system RAM available for offloading"
+            : "Integrated graphics share the system RAM. Set how much RAM you have in the VRAM box");
         }
       } else {
         sysramGroup.classList.remove("hidden");
@@ -480,7 +482,7 @@ const tierURL = new URL("/tier", Astro.site).href;
     }
 
     const parts: string[] = [getDisplayName(hw)];
-    if (hw.ramGB) parts.push(`${hw.ramGB} GB VRAM`);
+    if (hw.ramGB) parts.push(`${hw.ramGB} GB ${hw.isUnifiedMemory ? "shared RAM" : "VRAM"}`);
     if (hw.systemRAM && !hw.isAppleSilicon && !hw.isMobile) parts.push(`${hw.systemRAM} GB RAM`);
     if (hw.isAppleSilicon && hw.totalUsableRAM) parts.push(`${hw.totalUsableRAM} GB unified`);
     if (hw.memoryBandwidth) parts.push(`~${hw.memoryBandwidth} GB/s`);

@@ -3,11 +3,13 @@
  * Fetches download counts and likes from HuggingFace API for all models.
  * Outputs src/data/hf-stats.json consumed at build time.
  *
- * Usage: pnpm exec tsx scripts/fetch-hf-stats.ts
+ * Usage: pnpm exec tsx --conditions=development scripts/fetch-hf-stats.ts
+ * Without the condition it reads the catalog from the packages' last build and
+ * misses models added since.
  */
 
 import { models } from "../src/data/models";
-import { writeFileSync } from "fs";
+import { readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 
 interface HFStats {
@@ -16,6 +18,8 @@ interface HFStats {
 }
 
 const RATE_LIMIT_MS = 100; // Be polite to HF API
+const WORKERS = 4;
+const OUT_PATH = join(import.meta.dirname, "../src/data/hf-stats.json");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function fetchStats(hfUrl: string): Promise<HFStats | null> {
@@ -23,40 +27,54 @@ async function fetchStats(hfUrl: string): Promise<HFStats | null> {
   const match = hfUrl.match(/huggingface\.co\/([^/]+\/[^/]+)/);
   if (!match) return null;
 
-  const repoId = match[1];
   try {
-    const res = await fetch(`https://huggingface.co/api/models/${repoId}`, {
-      headers: { "User-Agent": "ainaidee-scraper/1.0" },
+    const res = await fetch(`https://huggingface.co/api/models/${match[1]}`, {
+      headers: { "User-Agent": "hf-stats-fetcher/1.0" },
+      signal: AbortSignal.timeout(15_000),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      console.warn(`${match[1]}: HTTP ${res.status}`);
+      return null;
+    }
     const data = await res.json();
     return {
       downloads: data.downloads || 0,
       likes: data.likes || 0,
     };
-  } catch {
+  } catch (error) {
+    console.warn(`${match[1]}: ${error}`);
     return null;
   }
 }
 
 async function main() {
-  const stats: Record<string, HFStats> = {};
-  let done = 0;
+  const previous: Record<string, HFStats> = JSON.parse(readFileSync(OUT_PATH, "utf8"));
+  const fetched: Record<string, HFStats> = {};
+  const queue = [...models];
 
-  for (const model of models) {
-    const result = await fetchStats(model.url);
-    if (result) {
-      stats[model.id] = result;
-      console.log(`[${++done}/${models.length}] ${model.id}: ${formatNum(result.downloads)} downloads, ${result.likes} likes`);
-    } else {
-      console.log(`[${++done}/${models.length}] ${model.id}: SKIP`);
+  await Promise.all(Array.from({ length: WORKERS }, async () => {
+    for (let model = queue.shift(); model; model = queue.shift()) {
+      const result = await fetchStats(model.url);
+      if (result) {
+        fetched[model.id] = result;
+        console.log(`${model.id}: ${formatNum(result.downloads)} downloads, ${result.likes} likes`);
+      }
+      await sleep(RATE_LIMIT_MS);
     }
-    await sleep(RATE_LIMIT_MS);
+  }));
+
+  // Catalog order keeps diffs readable. A failed fetch keeps the last known
+  // numbers instead of dropping the model.
+  const stats: Record<string, HFStats> = {};
+  for (const { id } of models) {
+    const entry = fetched[id] ?? previous[id];
+    if (entry) stats[id] = entry;
   }
 
-  const outPath = join(import.meta.dirname, "../src/data/hf-stats.json");
-  writeFileSync(outPath, JSON.stringify(stats, null, 2));
-  console.log(`\nWrote ${Object.keys(stats).length} entries to ${outPath}`);
+  writeFileSync(OUT_PATH, JSON.stringify(stats, null, 2));
+  const failed = models.filter(({ id }) => !fetched[id]).map(({ id }) => id);
+  console.log(`\nFetched ${Object.keys(fetched).length}/${models.length}, wrote ${Object.keys(stats).length} entries`);
+  if (failed.length) console.warn(`Not fetched: ${failed.join(", ")}`);
 }
 
 function formatNum(n: number): string {
