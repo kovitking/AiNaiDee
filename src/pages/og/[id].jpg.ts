@@ -1,5 +1,5 @@
 import type { APIRoute, GetStaticPaths } from 'astro';
-import { models } from '@/data/models';
+import { getDefaultQuantIndex, models } from '@/data/models';
 import { renderOgImage, badge } from '@/lib/og';
 
 export const getStaticPaths: GetStaticPaths = () =>
@@ -31,7 +31,7 @@ export const GET: APIRoute = async ({ props }) => {
       ? `${Math.round(model.contextLength / 1024)}K`
       : String(model.contextLength);
   const archStr = model.architecture === 'moe' ? 'MoE' : 'Dense';
-  const vram = (model.quants.find((q) => q.name === 'Q4_K_M') || model.quants[0]).vramGB;
+  const quant = model.quants[getDefaultQuantIndex(model)];
   const displayName = model.name.length > 32 ? model.name.slice(0, 30) + '…' : model.name;
   const displayDesc =
     model.description.length > 120 ? model.description.slice(0, 117) + '...' : model.description;
@@ -196,7 +196,7 @@ export const GET: APIRoute = async ({ props }) => {
                           fontSize: 16,
                           color: '#22c55e',
                         },
-                        children: `Q4_K_M · ${vram} GB VRAM`,
+                        children: `${quant.name} · ${quant.vramGB} GB VRAM`,
                       },
                     },
                   ],

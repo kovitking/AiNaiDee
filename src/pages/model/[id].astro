@@ -182,7 +182,7 @@ const USE_CASE_ICONS: Record<string, any> = {
 
 <Layout
   title={`${model.name}: VRAM & System Requirements — AiNaiDee`}
-  description={`${q4Quant.vramGB} GB VRAM to run ${model.name} at Q4 quantization (min ${model.minRamGB} GB RAM). ${model.provider} — ${model.description}`}
+  description={`${q4Quant.vramGB} GB VRAM to run ${model.name} at ${q4Quant.bits === 4 ? "Q4" : `${q4Quant.bits}-bit`} quantization (min ${model.minRamGB} GB RAM). ${model.provider} — ${model.description}`}
   lang="en"
   locale="en_US"
   image={`/og/${model.id}.jpg`}
@@ -352,14 +352,19 @@ const USE_CASE_ICONS: Record<string, any> = {
         <div
           class="mb-8 flex flex-wrap items-center gap-4 font-mono text-[13px] text-secondary"
         >
-          <span class="inline-flex items-center gap-1.5">
-            <IconDownload class="h-3.5 w-3.5 text-muted" />
-            {formatNum(downloads)} downloads
-          </span>
-          <span class="inline-flex items-center gap-1.5">
-            <IconHeart class="h-3.5 w-3.5 text-muted" />
-            {formatNum(likes)} likes
-          </span>
+          {/* No entry in hf-stats.json means unknown, not zero. */}
+          {stats && (
+            <>
+              <span class="inline-flex items-center gap-1.5">
+                <IconDownload class="h-3.5 w-3.5 text-muted" />
+                {formatNum(downloads)} downloads
+              </span>
+              <span class="inline-flex items-center gap-1.5">
+                <IconHeart class="h-3.5 w-3.5 text-muted" />
+                {formatNum(likes)} likes
+              </span>
+            </>
+          )}
           {
             model.releaseDate && (
               <span class="inline-flex items-center gap-1.5">

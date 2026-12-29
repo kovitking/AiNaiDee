@@ -34,6 +34,11 @@ function extractRepo(hfUrl: string): string | null {
   return match ? match[1] : null;
 }
 
+// `url` points at the lab's own page, which rarely hosts GGUF files.
+function ggufSourceRepo(model: { url: string; ggufRepo?: string }): string | null {
+  return model.ggufRepo ?? extractRepo(model.url);
+}
+
 function isMainModelGGUF(filename: string): boolean {
   const lower = filename.toLowerCase();
   if (!lower.endsWith(".gguf")) return false;
@@ -99,7 +104,7 @@ async function main() {
 
   const uniqueUrls = new Map<string, string[]>();
   for (const model of models) {
-    const repo = extractRepo(model.url);
+    const repo = ggufSourceRepo(model);
     if (!repo) continue;
     if (!uniqueUrls.has(repo)) uniqueUrls.set(repo, []);
     uniqueUrls.get(repo)!.push(model.id);
@@ -108,7 +113,7 @@ async function main() {
   console.log(`Fetching GGUF sizes for ${models.length} models (${uniqueUrls.size} unique repos)...\n`);
 
   for (const model of models) {
-    const repo = extractRepo(model.url);
+    const repo = ggufSourceRepo(model);
     done++;
     if (!repo) {
       console.log(`[${done}/${models.length}] ${model.id}: SKIP (no HF URL)`);

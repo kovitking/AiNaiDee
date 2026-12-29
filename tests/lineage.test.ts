@@ -69,18 +69,32 @@ describe("catalog lineages", () => {
   // This fork deliberately leaves coder/reasoning variants out of the
   // general-model lineage of the same size (a coding model is a different
   // product slot, not an older generation of the chat model), so upstream's
-  // coder assertions do not apply here. GLM-5.3 was ported 2026-11-07.
+  // coder assertions do not apply here.
 
-  it("keeps only GLM-5.3 current in glm-frontier", () => {
-    const glm5 = models.find((m) => m.id === "glm-5");
-    const glm51 = models.find((m) => m.id === "glm-5.1");
-    const glm52 = models.find((m) => m.id === "glm-5.2");
-    const glm53 = models.find((m) => m.id === "glm-5.3");
-    expect(glm5 && isCurrentInLineage(glm5, models)).toBe(false);
-    expect(glm51 && isCurrentInLineage(glm51, models)).toBe(false);
-    expect(glm52 && isCurrentInLineage(glm52, models)).toBe(false);
-    expect(glm53 && isCurrentInLineage(glm53, models)).toBe(true);
-    expect(glm5 && getLineageSuccessor(glm5, models)?.id).toBe("glm-5.3");
+  it.each([
+    ["glm-5.4", ["glm-5", "glm-5.1", "glm-5.2", "glm-5.3"]],
+    ["kimi-k3.1-pro", ["kimi-k2.6", "kimi-k3"]],
+    ["muse-glimmer-1.5-30b", ["muse-glimmer-30b"]],
+    ["deepseek-v4.1-flash-1214", ["deepseek-v4.1-flash"]],
+  ])("%s supersedes its predecessors", (currentId, previousIds) => {
+    const current = models.find((m) => m.id === currentId)!;
+    expect(isCurrentInLineage(current, models)).toBe(true);
+    for (const id of previousIds) {
+      const previous = models.find((m) => m.id === id)!;
+      expect(getLineageSuccessor(previous, models)?.id, id).toBe(currentId);
+    }
+  });
+
+  // A bigger successor must not hide the version that still fits smaller machines.
+  it.each([
+    ["qwen3.6-35b-a3b", "qwen4-35b-a3b"], // ~17 GB vs ~30 GB at Q4
+    ["deepseek-v4-flash", "deepseek-v4.1-flash-1214"], // 284B vs 763B
+  ])("%s stays recommendable next to %s", (smallerId, largerId) => {
+    const smaller = models.find((m) => m.id === smallerId)!;
+    const larger = models.find((m) => m.id === largerId)!;
+    expect(larger.paramsBillions).toBeGreaterThan(smaller.paramsBillions * 1.5);
+    expect(isCurrentInLineage(smaller, models)).toBe(true);
+    expect(isCurrentInLineage(larger, models)).toBe(true);
   });
 
   it("supersedes Qwen 3.5/3.6 27B with Qwen 3.8 27B", () => {
@@ -90,7 +104,6 @@ describe("catalog lineages", () => {
     expect(q35 && isCurrentInLineage(q35, models)).toBe(false);
     expect(q36 && isCurrentInLineage(q36, models)).toBe(false);
     expect(q38 && isCurrentInLineage(q38, models)).toBe(true);
-    // 3.6 and 3.8 share a release month, so this rides the id tie-break.
     expect(q36 && getLineageSuccessor(q36, models)?.id).toBe("qwen3.8-27b");
   });
 

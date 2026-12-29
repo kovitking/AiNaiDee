@@ -101,12 +101,67 @@ describe("new licenses", () => {
     ["qwen3.8-flash-next", "Qwen Community 1.0"],
     ["mistral-large-4", "Mistral Ecosystem"],
     ["muse-spark-open", "Muse"],
+    ["mistral-5-nano-preview", "Mistral 5 Ecosystem"],
+    ["glm-5.3", "GLM-5.3"],
+    ["glm-5.4", "GLM-5.4"],
+    ["hy4.1-flash", "Tencent Hy"],
+    ["kimi-k2", "Modified MIT"],
+    ["kimi-k2.6", "Modified MIT"],
+    ["kimi-k2.7-code", "Modified MIT"],
+    ["kimi-k3", "Kimi K3"],
+    ["kimi-k3.1-pro", "Kimi K3.1 Pro"],
+    ["minimax-m3", "MiniMax Community"],
+    ["seallm-v3-7b", "SeaLLMs"],
   ])("%s ships under %s, a commercial license with conditions", (id, license) => {
     const model = byId(id);
     expect(model.license).toBe(license);
     expect(getLicenseByName(license)).toBeDefined();
     expect(getLicenseTier(license)).toBe("partial");
     expect(isCommercialLicense(license)).toBe(true);
+  });
+
+  it.each([
+    ["minimax-h3", "MiniMax H3 Community"],
+    ["minimax-h3-image", "MiniMax-H3-Image Community"],
+  ])("%s ships under %s, restricted by territory", (id, license) => {
+    expect(byId(id).license).toBe(license);
+    expect(getLicenseTier(license)).toBe("restricted");
+  });
+
+  // Rows link to /license/<slug>, so a license without a page is a 404.
+  it("every license in the catalog has a page that agrees on its tier", () => {
+    for (const license of new Set(models.map((m) => m.license!))) {
+      expect(getLicenseByName(license)?.tier, license).toBe(getLicenseTier(license));
+    }
+  });
+});
+
+describe("December 2026 sync", () => {
+  // Totals from the safetensors index on Hugging Face, active counts from the cards.
+  it.each([
+    ["qwen4-35b-a3b", 56.8, 3],
+    ["inkling-2-mini", 26.4, 5.4], // looped layers: 3.4B weights, 5.4B reads per token
+    ["nemotron-cascade-3-30b-a3b", 31.6, 3],
+    ["mistral-5-nano-preview", 95.2, 6.7],
+    ["mistral-5-flash-preview", 422.1, 24.1],
+    ["hy4.1-flash", 220, 12],
+    ["glm-5.4", 754, 32],
+    ["deepseek-v4.1-flash-1214", 763, 16],
+    ["kimi-k2.7-code", 1027, 32],
+    ["kimi-k3.1-pro", 2780, 104],
+  ])("%s is a %dB MoE scored on %dB active", (id, total, active) => {
+    const model = byId(id);
+    expect(model.paramsBillions).toBe(total);
+    expect(getEvaluationOptions(model).activeParamsBillions).toBe(active);
+  });
+
+  it("grades Bonsai 27B on its only published level, the 1-bit file", () => {
+    const model = byId("bonsai-27b");
+    expect(model.quants[getDefaultQuantIndex(model)]).toMatchObject({ name: "Q1_0", vramGB: 4.4 });
+  });
+
+  it("has no duplicate ids", () => {
+    expect(new Set(models.map((m) => m.id)).size).toBe(models.length);
   });
 });
 
@@ -117,6 +172,7 @@ describe("decision models", () => {
   const ids = [
     "clef", "clef-flash", "clef-omni", "pplx-decider-v1.2", "pplx-decider-flash-v1.2",
     "d1-2b", "d1-omni-2b", "jev-35b", "jev-27b-vl", "laya",
+    "strands-decider-2b", "strands-decider-e2b", "strands-decider-e4b", "strands-decider-12b", "strands-decider-26b-a4b",
   ];
 
   it.each(ids)("%s is tagged decision and never as chat, code or reasoning", (id) => {

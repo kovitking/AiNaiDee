@@ -21,6 +21,12 @@ export default defineConfig({
       prefixDefaultLocale: false,
     },
   },
+  // Kimi K2/K2.6 turned out to be Modified MIT and K3 has its own license, so
+  // the page that lumped them together is gone.
+  redirects: {
+    '/license/kimi': '/license/modified-mit/',
+    '/en/license/kimi': '/en/license/modified-mit/',
+  },
   integrations: [
     sitemap({
       // /design is the superseded standalone demo kept only as a reference —

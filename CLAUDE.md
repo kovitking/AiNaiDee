@@ -103,7 +103,7 @@ Package manager is **pnpm**, pinned to `11.1.3` via `packageManager`. Do not use
 | `pnpm build` | ~30s; emits `dist/client` + `dist/server/entry.mjs` |
 | `node dist/server/entry.mjs` | run the built site; `HOST` and `PORT` env, defaults `:4321` |
 | `pnpm preview` | serve the production build |
-| `pnpm test` | vitest, 287 tests across 11 files, ~1.5s |
+| `pnpm test` | vitest, 340 tests across 11 files, ~1.5s |
 | `pnpm packages:typecheck` | tsc on both workspace packages, <1s |
 | `pnpm check` | `astro check` over `src/`, `scripts/`, `tests/` — ~15s. **This is the only thing that typechecks `.astro` files and `src/**/*.ts`**; `packages:typecheck` covers neither |
 | `pnpm packages:build` | compiles `packages/compatibility` + `packages/models` to `dist/`, ~1.5s (not `runai`) |
@@ -208,7 +208,7 @@ Hardware support lives in lookup tables, not in detection logic — extend `GPU_
 
 ### Model catalog — `packages/models/src/index.ts`
 
-176 models (as of the 2026-11-07 upstream sync), each a one-line entry in the `STATIC_MODELS` array (the README's "68+" is stale). The
+196 models (as of the 2026-12-29 upstream sync), each a one-line entry in the `STATIC_MODELS` array (the README's "68+" is stale). The
 module is longer than a headcount implies because sizes are **derived, not hand-written**:
 
 - `makeQuants(paramsB)` generates all 7 quantization levels (Q2_K → F16) from the parameter count,
@@ -240,6 +240,12 @@ speed term, which graded a comfortable fit as D; that divergence is intentional 
 `evaluateModelComplete` call, or a diffusion model silently falls back to the LLM path. Decision
 models (`useCase: ["decision"]`) take the same fit-only path: `getMemoryProfile()` derives
 `"decision"` for them, because one forward pass has no tok/s either.
+
+**`url` is the lab's own page; `ggufRepo` is where the GGUF files live.** `scripts/fetch-gguf-sizes.ts`
+reads `ggufRepo` first, so a community quant repo belongs there and never in `url`. A new `license`
+string needs a page in `src/data/licenses.ts` *and* an entry in the tier sets at the bottom of the
+catalog; `tests/models.test.ts` fails if the two disagree. Read the actual LICENSE file: upstream had
+GLM-5.3 as MIT and Kimi K2/K2.6 as non-commercial, and both were wrong.
 
 **The default quant is Q4_K_M by name, never by position.** `applyRealSizes()` *drops* every level
 without a measured size, so the 12 models in `gguf-sizes.json` that list only Q4_K_M/Q6_K/Q8_0 have

@@ -334,5 +334,85 @@
   "glm-5.2": {
     "downloads": 2488397,
     "likes": 4909
+  },
+  "bonsai-27b": {
+    "downloads": 128249,
+    "likes": 949
+  },
+  "deepseek-v4.1-flash-1214": {
+    "downloads": 246100,
+    "likes": 5452
+  },
+  "glm-5.4": {
+    "downloads": 16497,
+    "likes": 1229
+  },
+  "hy4.1-flash": {
+    "downloads": 7959,
+    "likes": 533
+  },
+  "inkling-2-mini": {
+    "downloads": 484567,
+    "likes": 5035
+  },
+  "kimi-k2.7-code": {
+    "downloads": 55418,
+    "likes": 1417
+  },
+  "kimi-k3.1-pro": {
+    "downloads": 175893,
+    "likes": 2773
+  },
+  "minimax-h3-image": {
+    "downloads": 1088057,
+    "likes": 1709
+  },
+  "mistral-5-flash-preview": {
+    "downloads": 12994,
+    "likes": 1115
+  },
+  "mistral-5-nano-preview": {
+    "downloads": 55069,
+    "likes": 3084
+  },
+  "muse-glimmer-1.5-30b": {
+    "downloads": 90848,
+    "likes": 2300
+  },
+  "nemotron-cascade-3-30b-a3b": {
+    "downloads": 23742,
+    "likes": 1292
+  },
+  "nemotron-dory-2.0-4b": {
+    "downloads": 8549,
+    "likes": 371
+  },
+  "qwen4-35b-a3b": {
+    "downloads": 582664,
+    "likes": 12170
+  },
+  "spark-x2.6-4b": {
+    "downloads": 12733,
+    "likes": 1067
+  },
+  "strands-decider-2b": {
+    "downloads": 119,
+    "likes": 0
+  },
+  "strands-decider-e2b": {
+    "downloads": 51,
+    "likes": 2
+  },
+  "strands-decider-e4b": {
+    "downloads": 30,
+    "likes": 0
+  },
+  "strands-decider-12b": {
+    "downloads": 32,
+    "likes": 0
+  },
+  "strands-decider-26b-a4b": {
+    "downloads": 33,
+    "likes": 0
   }
 }
