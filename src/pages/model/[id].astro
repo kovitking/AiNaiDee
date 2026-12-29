@@ -1,7 +1,7 @@
 ---
 import Layout from "@/layouts/Layout.astro"
 import NavHeader from "@/components/NavHeader.astro"
-import { models, getActiveParamsBillions, isDiffusionModel, isCommercialLicense, getLicenseTier } from "@/data/models"
+import { models, getActiveParamsBillions, getDefaultQuantIndex, getMemoryProfile, isDiffusionModel, isCommercialLicense, getLicenseTier } from "@/data/models"
 import { getLicenseSlug } from "@/data/licenses"
 import hfStats from "@/data/hf-stats.json"
 import ollamaReadmes from "@/data/ollama-readmes.json"
@@ -63,7 +63,8 @@ function formatNum(n: number): string {
   return String(n)
 }
 
-const q4Quant = model.quants.find((q: any) => q.name === "Q4_K_M") ?? model.quants[2]
+const defaultQuant = model.quants[getDefaultQuantIndex(model)]
+const q4Quant = defaultQuant
 
 // "GPUs that run it" — computed at build time against GPU_DB, rendered as static
 // HTML so GPU names are crawlable for "<gpu> <model>" queries. Each GPU is modelled
@@ -568,7 +569,9 @@ const USE_CASE_ICONS: Record<string, any> = {
             class="space-y-2 font-mono text-[13px]"
             data-params={model.paramsBillions}
             data-active-params={getActiveParamsBillions(model)}
-            data-memory-profile={model.memoryProfile ?? "autoregressive"}
+            data-memory-profile={getMemoryProfile(model)}
+            data-default-quant={defaultQuant.name}
+            data-default-vram={defaultQuant.vramGB}
           >
             <p class="text-muted italic">Detecting...</p>
           </div>
@@ -826,7 +829,7 @@ const USE_CASE_ICONS: Record<string, any> = {
     APPLE_DB,
     GRADES,
   } from "@/lib/hardware"
-  import type { HardwareInfo, HardwareOverrides, TrainingMethod } from "@/lib/hardware"
+  import type { HardwareInfo, HardwareOverrides, MemoryProfile, TrainingMethod } from "@/lib/hardware"
   import { fitSelectWidth, buildGroupedDeviceOptions } from "@/lib/hardware-ui"
   import { DEVICE_CATEGORY_ORDER } from "@/lib/hardware"
 
@@ -850,7 +853,9 @@ const USE_CASE_ICONS: Record<string, any> = {
 
     const paramsBillions = parseFloat(container.dataset.params || "0")
     const activeParamsBillions = parseFloat(container.dataset.activeParams || "0")
-    const memoryProfile = container.dataset.memoryProfile === "diffusion" ? "diffusion" as const : "autoregressive" as const
+    const memoryProfile = container.dataset.memoryProfile as MemoryProfile
+    const defaultQuant = container.dataset.defaultQuant || ""
+    const defaultVram = parseFloat(container.dataset.defaultVram || "0")
     const evaluationOptions = { activeParamsBillions, memoryProfile }
     let detectedHW: HardwareInfo
     let currentHW: HardwareInfo
@@ -952,13 +957,6 @@ const USE_CASE_ICONS: Record<string, any> = {
     function renderSidebar(hw: HardwareInfo) {
       const overrides = getHardwareOverrides()
 
-      const rows = document.querySelectorAll<HTMLElement>("[data-quant-row]")
-      let defaultVram = 0
-      rows.forEach((row, i) => { if (i === 2) defaultVram = parseFloat(row.dataset.vram || "0") })
-      if (defaultVram === 0 && rows.length > 0) {
-        defaultVram = parseFloat((rows[0] as HTMLElement).dataset.vram || "0")
-      }
-
       const { grade, toksPerSec: toks } = evaluateModelComplete(defaultVram, hw, paramsBillions, evaluationOptions)
       const info = GRADES[grade]
 
@@ -1006,7 +1004,7 @@ const USE_CASE_ICONS: Record<string, any> = {
         ${sysramRow}
         ${bwRow}
         <div class="mt-2 flex items-center justify-between border-t border-edge pt-2">
-          <span class="text-muted">Q4_K_M</span>
+          <span class="text-muted">${defaultQuant}</span>
           <span class="inline-flex items-center gap-1.5 font-mono text-xs font-medium uppercase tracking-wider" style="color:${info.color}">
             ${info.label}
             ${toks ? `<span class="text-muted normal-case">· ~${toks} t/s</span>` : ""}

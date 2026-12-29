@@ -240,6 +240,7 @@ const compareURL = new URL("/compare", Astro.site).href;
     if (hw.ramGB) parts.push(`${hw.ramGB} GB ${hw.isAppleSilicon ? "Unified" : "VRAM"}`);
     if (hw.memoryBandwidth) parts.push(`~${hw.memoryBandwidth} GB/s`);
     if (hw.gpuCores) parts.push(`${hw.gpuCores.toLocaleString()} cores`);
+    if (hw.gpuSanitized) parts.push("pick your GPU from the list above for real results");
     container.innerHTML = parts.join(' <span class="text-edge">·</span> ');
   }
 
@@ -313,6 +314,11 @@ const compareURL = new URL("/compare", Astro.site).href;
 
       const diff = evalA.score - evalB.score;
       row.classList.remove("winner-a", "winner-b", "winner-tie");
+      // An unidentified GPU has no score to win or lose with.
+      if (evalA.grade === "?" || evalB.grade === "?") {
+        row.classList.remove("both-cannot");
+        return;
+      }
 
       let winner: "a" | "b" | "tie" = "tie";
       if (diff > 5) {
@@ -347,7 +353,7 @@ const compareURL = new URL("/compare", Astro.site).href;
     gradeEl.style.color = gradeInfo.color;
 
     const scoreEl = el.querySelector<HTMLElement>("[data-score-num]")!;
-    scoreEl.textContent = `${eval_.score}/100`;
+    scoreEl.textContent = eval_.grade === "?" ? "" : `${eval_.score}/100`;
     scoreEl.style.color = gradeInfo.color;
 
     const toksEl = el.querySelector<HTMLElement>("[data-toks]")!;

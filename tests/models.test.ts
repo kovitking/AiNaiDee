@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { models, getEvaluationOptions, getLicenseTier, getLineageSuccessor, isCommercialLicense, isCurrentInLineage } from "../src/data/models";
+import { models, getDefaultQuantIndex, getEvaluationOptions, getLicenseTier, getLineageSuccessor, isCommercialLicense, isCurrentInLineage } from "../src/data/models";
 import { getLicenseByName } from "../src/data/licenses";
 import { evaluateModelComplete, type HardwareInfo } from "../src/lib/hardware";
 
@@ -128,5 +128,56 @@ describe("decision models", () => {
   it("only the decision models carry the tag", () => {
     const tagged = models.filter((m) => m.useCase.includes("decision")).map((m) => m.id).sort();
     expect(tagged).toEqual([...ids].sort());
+  });
+});
+
+describe("default quant", () => {
+  it("is Q4_K_M for every model that offers it, whatever its position", () => {
+    for (const model of models) {
+      const offered = model.quants.some((q) => q.name === "Q4_K_M");
+      const picked = model.quants[getDefaultQuantIndex(model)]!;
+      expect(picked.name, model.id).toBe(offered ? "Q4_K_M" : model.quants[0]!.name);
+    }
+  });
+
+  it("falls back to the first level when Q4_K_M is not offered", () => {
+    const [first] = models[0]!.quants;
+    expect(getDefaultQuantIndex({ quants: [{ ...first!, name: "Q1_0" }] })).toBe(0);
+  });
+
+  // These list only Q4_K_M/Q6_K/Q8_0, so the third level is Q8_0. Grading that
+  // one told RTX 4090 owners these models were too heavy.
+  it.each(["qwen3.5-27b", "gemma4-31b-it", "gemma4-26b-a4b-it"])("%s fits on an RTX 4090", (id) => {
+    const model = models.find((m) => m.id === id)!;
+    const quant = model.quants[getDefaultQuantIndex(model)]!;
+    const { status, grade } = evaluateModelComplete(
+      quant.vramGB, RTX_4090, model.paramsBillions, getEvaluationOptions(model),
+    );
+    expect(status).toBe("can-run");
+    expect(["S", "A", "B"]).toContain(grade);
+  });
+});
+
+describe("tokens/s is only reported when it means something", () => {
+  it("is null for models that do not run", () => {
+    const model = models.find((m) => m.id === "deepseek-r1")!;
+    const quant = model.quants[getDefaultQuantIndex(model)]!;
+    const result = evaluateModelComplete(
+      quant.vramGB, RTX_4090, model.paramsBillions, getEvaluationOptions(model),
+    );
+    expect(result).toMatchObject({ status: "cannot-run", grade: "F", toksPerSec: null });
+  });
+
+  it("is null for single-pass decision models, which are graded on fit", () => {
+    const decision = models.filter((m) => m.useCase.includes("decision"));
+    expect(decision.length).toBeGreaterThan(0);
+    for (const model of decision) {
+      const quant = model.quants[getDefaultQuantIndex(model)]!;
+      const result = evaluateModelComplete(
+        quant.vramGB, RTX_4090, model.paramsBillions, getEvaluationOptions(model),
+      );
+      expect(result.toksPerSec, model.id).toBeNull();
+      if (result.status === "can-run") expect(["A", "B"], model.id).toContain(result.grade);
+    }
   });
 });

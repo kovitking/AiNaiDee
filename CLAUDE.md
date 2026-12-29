@@ -195,6 +195,12 @@ detectHardware()          WebGL renderer string, WebGPU, navigator.deviceMemory,
 
 `evaluateModelComplete()` runs the whole chain and is what callers should use.
 
+Firefox masks GPU names by default ("GeForce GTX 980, or similar" for every recent GeForce, "Apple
+M1, or similar" for every Mac). `isSanitizedRenderer()` catches those: Macs go through the same
+measured identification as Safari, integrated placeholders get a conservative shared-memory profile
+(`gpuEstimated`), and discrete ones stay ungraded (`gpuSanitized`, status `unknown`) while the UI
+asks the visitor to pick a GPU. Never let a masked name reach `matchGPU()`.
+
 Hardware support lives in lookup tables, not in detection logic — extend `GPU_DB` (discrete GPUs),
 `APPLE_DB` (Apple Silicon unified memory), `MOBILE_GPU_DB` (Adreno/Mali/Immortalis) or `SBC_DB`
 (single-board computers) rather than touching `detectHardware()`. Users can override detection;
@@ -227,11 +233,18 @@ disagrees and puts `qwen3-coder-30b` in its dense-27B lineage; the divergence is
 The catalog also carries **image and video generation models** (`useCase: ["image"]` / `["video"]`).
 They carry `memoryProfile: "diffusion"`: `makeDiffusionQuants` sizes them as denoiser weights plus
 resident companions (text encoder, VAE) plus an activation peak, tok/s is suppressed (`null`), and
-`computeDiffusionScore` grades them on fit and headroom alone — `can-run` lands at B–A (never S,
+`computeFitScore` grades them on fit and headroom alone — `can-run` lands at B–A (never S,
 since speed is unknown), `tight` at D–C. Upstream still runs them through `computeScore`'s neutral
 speed term, which graded a comfortable fit as D; that divergence is intentional and
 `tests/diffusion.test.ts` pins it. Thread `getEvaluationOptions(model)` into every
-`evaluateModelComplete` call, or a diffusion model silently falls back to the LLM path.
+`evaluateModelComplete` call, or a diffusion model silently falls back to the LLM path. Decision
+models (`useCase: ["decision"]`) take the same fit-only path: `getMemoryProfile()` derives
+`"decision"` for them, because one forward pass has no tok/s either.
+
+**The default quant is Q4_K_M by name, never by position.** `applyRealSizes()` *drops* every level
+without a measured size, so the 12 models in `gguf-sizes.json` that list only Q4_K_M/Q6_K/Q8_0 have
+Q8_0 at index 2. Code that assumed `quants[2]` graded Qwen 3.5 27B and Gemma 4 31B as F on a
+RTX 4090. Use `getDefaultQuantIndex(model)`.
 
 ### Public API — `src/pages/api/`
 

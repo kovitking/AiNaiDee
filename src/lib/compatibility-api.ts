@@ -1,8 +1,9 @@
 import {
   getEvaluationOptions,
-  isDiffusionModel,
+  getMemoryProfile,
   models,
   type AIModel,
+  type MemoryProfile,
   type Quantization,
 } from "../data/models";
 import {
@@ -102,7 +103,7 @@ export function resolveHardware(
   let vramGb = positiveNumber(input.gpu?.vramGb);
   let bandwidth = positiveNumber(input.gpu?.memoryBandwidthGbps);
 
-  const appleMatch = gpuName ? matchApple(gpuName) : null;
+  const appleMatch = gpuName ? matchApple(gpuName, { ram: ramGb }) : null;
   const isApple =
     input.appleSilicon === true ||
     (input.appleSilicon !== false &&
@@ -243,8 +244,9 @@ function compatibilityNotes(
   recommended: Quantization,
   headroom: number | null,
   tokensPerSecond: number | null,
-  diffusion: boolean,
+  profile: MemoryProfile,
 ): string[] {
+  const diffusion = profile === "diffusion";
   const notes: string[] = [];
 
   if (status === "can-run") {
@@ -282,6 +284,10 @@ function compatibilityNotes(
   } else if (diffusion && status !== "cannot-run") {
     notes.push(
       "Generation speed is not estimated for image and video models; the grade reflects memory fit only.",
+    );
+  } else if (profile === "decision" && status !== "cannot-run") {
+    notes.push(
+      "Decision models answer in a single pass instead of generating text, so no tokens/second is estimated; the grade reflects memory fit only.",
     );
   }
 
@@ -350,7 +356,7 @@ function buildCompatibilityResult(
       recommended,
       headroom,
       result.toksPerSec,
-      isDiffusionModel(model),
+      getMemoryProfile(model),
     ),
   };
 }

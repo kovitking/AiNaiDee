@@ -15,8 +15,10 @@ export interface Quantization {
  * - `diffusion`: image and video generators. The denoiser is only one of several
  *   always-resident components, and peak memory is dominated by activations, not
  *   weights. There are no tokens, so tokens/s is meaningless.
+ * - `decision`: classifiers and routers that answer in a single forward pass.
+ *   Sized like an LLM, but with no decode loop tokens/s is meaningless too.
  */
-export type MemoryProfile = "autoregressive" | "diffusion";
+export type MemoryProfile = "autoregressive" | "diffusion" | "decision";
 
 export interface AIModel {
   id: string;
@@ -37,7 +39,7 @@ export interface AIModel {
   minRamGB: number;
   recommendedRamGB: number;
   quants: Quantization[];
-  /** Defaults to `autoregressive` when omitted. */
+  /** When omitted, `decision` for decision models and `autoregressive` otherwise. */
   memoryProfile?: MemoryProfile;
   /**
    * Diffusion only. Text encoder + VAE, in GB, at the precision they are normally
@@ -127,6 +129,22 @@ export function getActiveParamsBillions(
   return Number.isFinite(active) && active > 0 ? active : model.paramsBillions;
 }
 
+/** The model's explicit profile, or the one its use case implies. */
+export function getMemoryProfile(
+  model: Pick<AIModel, "memoryProfile" | "useCase">,
+): MemoryProfile {
+  return model.memoryProfile ?? (model.useCase.includes("decision") ? "decision" : "autoregressive");
+}
+
+/**
+ * Index of the quant a model is graded on until the visitor picks another:
+ * Q4_K_M, or the first one when it is not offered. Look it up here instead of
+ * assuming a position — models with measured GGUF sizes list only some levels.
+ */
+export function getDefaultQuantIndex(model: Pick<AIModel, "quants">): number {
+  return Math.max(0, model.quants.findIndex((q) => q.name === "Q4_K_M"));
+}
+
 /** `true` for image and video generators, which do not run on a llama.cpp stack. */
 export function isDiffusionModel(model: Pick<AIModel, "memoryProfile">): boolean {
   return model.memoryProfile === "diffusion";
@@ -137,11 +155,11 @@ export function isDiffusionModel(model: Pick<AIModel, "memoryProfile">): boolean
  * over hand-building the options object so a new field reaches every call site.
  */
 export function getEvaluationOptions(
-  model: Pick<AIModel, "paramsBillions" | "architecture" | "activeParams" | "moe" | "memoryProfile">,
+  model: Pick<AIModel, "paramsBillions" | "architecture" | "activeParams" | "moe" | "memoryProfile" | "useCase">,
 ): { activeParamsBillions: number; memoryProfile: MemoryProfile } {
   return {
     activeParamsBillions: getActiveParamsBillions(model),
-    memoryProfile: model.memoryProfile ?? "autoregressive",
+    memoryProfile: getMemoryProfile(model),
   };
 }
 

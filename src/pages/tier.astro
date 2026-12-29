@@ -2,7 +2,7 @@
 import Layout from "@/layouts/Layout.astro";
 import NavHeader from "@/components/NavHeader.astro";
 import Footer from "@/components/Footer.astro";
-import { getActiveParamsBillions, models } from "@/data/models";
+import { getActiveParamsBillions, getMemoryProfile, models } from "@/data/models";
 import IconDownload from "@/icons/download.svg";
 import IconCopy from "@/icons/copy.svg";
 
@@ -35,22 +35,22 @@ const tierURL = new URL("/tier", Astro.site).href;
       <select id="hw-device-select" class="hw-editable-select text-muted" disabled>
         <option value="">Detecting hardware...</option>
       </select>
-      <span id="hw-ram-group" class="hidden inline-flex items-center">
+      <span id="hw-ram-group" class="hidden [&:not(.hidden)]:inline-flex items-center">
         <span class="text-edge/40 mr-2">·</span>
         <span data-tooltip="VRAM — Video memory available for loading models. On Apple Silicon/iGPUs, it's shared with system RAM" data-tooltip-pos="bottom" tabindex="0" aria-label="VRAM info" class="mr-1 inline-flex cursor-help text-muted" id="hw-vram-label">VRAM</span>
         <select id="hw-ram-select" class="hw-editable-select"></select>
       </span>
-      <span id="hw-sysram-group" class="hidden inline-flex items-center">
+      <span id="hw-sysram-group" class="hidden [&:not(.hidden)]:inline-flex items-center">
         <span class="text-edge/40 mr-2">·</span>
         <span data-tooltip="System RAM — used for CPU offloading when model doesn't fit in VRAM" data-tooltip-pos="bottom" tabindex="0" aria-label="System RAM info" class="mr-1 inline-flex cursor-help text-muted">RAM</span>
         <select id="hw-sysram-select" class="hw-editable-select"></select>
       </span>
-      <span id="hw-bw-group" class="hidden inline-flex items-center">
+      <span id="hw-bw-group" class="hidden [&:not(.hidden)]:inline-flex items-center">
         <span class="text-edge/40 mr-2">·</span>
         <span data-tooltip="GB/s — Memory bandwidth. How fast data moves to the processor. Higher = faster inference" data-tooltip-pos="bottom" tabindex="0" aria-label="Bandwidth info" class="mr-1 inline-flex cursor-help text-muted">BW</span>
         <select id="hw-bw-select" class="hw-editable-select"></select>
       </span>
-      <span id="hw-cores-group" class="hidden inline-flex items-center">
+      <span id="hw-cores-group" class="hidden [&:not(.hidden)]:inline-flex items-center">
         <span class="text-edge/40 mr-2">·</span>
         <span id="hw-gpu-cores-text" class="text-secondary"></span>
       </span>
@@ -102,6 +102,10 @@ const tierURL = new URL("/tier", Astro.site).href;
       </button>
     </div>
 
+    <p id="tier-gpu-hint" class="mb-4 text-center text-sm text-secondary" hidden>
+      This browser hides your GPU's name. Pick your GPU above to build the tier list for your machine.
+    </p>
+
     <!-- Tier list container -->
     <div id="tier-list" class="tier-list-container overflow-hidden rounded-xl border border-edge">
       <!-- Watermark header for image export -->
@@ -118,7 +122,7 @@ const tierURL = new URL("/tier", Astro.site).href;
         params: m.params,
         paramsBillions: m.paramsBillions,
         activeParamsBillions: getActiveParamsBillions(m),
-        memoryProfile: m.memoryProfile ?? "autoregressive",
+        memoryProfile: getMemoryProfile(m),
         architecture: m.architecture,
         vramQ4: m.quants.find(q => q.name === "Q4_K_M")?.vramGB || m.quants[0].vramGB,
         featured: m.featured || false,
@@ -187,7 +191,7 @@ const tierURL = new URL("/tier", Astro.site).href;
 
 <script>
   import { detectHardware, evaluateModelComplete, cleanGPUName, getDisplayName, getHardwareOverrides, saveHardwareOverrides, applyOverrides, getDeviceOverrides, RAM_OPTIONS, BW_OPTIONS, GRADES } from "@/lib/hardware";
-  import type { HardwareInfo, HardwareOverrides } from "@/lib/hardware";
+  import type { HardwareInfo, HardwareOverrides, MemoryProfile } from "@/lib/hardware";
   import { fitSelectWidth, populateSelect, appendDeviceOptgroups } from "@/lib/hardware-ui";
 
   interface TierModel {
@@ -197,7 +201,7 @@ const tierURL = new URL("/tier", Astro.site).href;
     params: string;
     paramsBillions: number;
     activeParamsBillions: number;
-    memoryProfile: "autoregressive" | "diffusion";
+    memoryProfile: MemoryProfile;
     architecture: string;
     vramQ4: number;
     featured: boolean;
@@ -327,7 +331,9 @@ const tierURL = new URL("/tier", Astro.site).href;
 
     // Place chips
     for (const { model, grade, score, toks } of sorted) {
-      const g = grade === "?" ? "F" : grade;
+      // Ungraded is not "too heavy": without a known GPU there is no tier to put it in.
+      if (grade === "?") continue;
+      const g = grade;
       if (config.hideF && g === "F") continue;
       if (config.onlyPopular && !model.featured) continue;
       const container = containers[g];
@@ -492,6 +498,7 @@ const tierURL = new URL("/tier", Astro.site).href;
       );
       return { model: m, grade, score, toks };
     });
+    document.getElementById("tier-gpu-hint")!.hidden = !currentHW.gpuSanitized;
     renderTierList();
   }
 

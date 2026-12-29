@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   GPU_DB,
   APPLE_DB,
@@ -10,6 +10,10 @@ import {
   parseVRAMFromName,
   matchApple,
   isAppleSiliconCheck,
+  isSanitizedRenderer,
+  getSanitizedGpuFallback,
+  getDisplayName,
+  detectHardware,
   evaluateModel,
   estimateTokensPerSecond,
   memoryPercentage,
@@ -414,6 +418,13 @@ describe("isAppleSiliconCheck", () => {
 });
 
 describe("matchApple", () => {
+  it("pairs each M4 Max configuration with its own memory bus", () => {
+    expect(matchApple("Apple M4 Max")).toEqual({ ram: 36, bw: 410, cpuCores: 14, gpuCores: 32 });
+    expect(matchApple("Apple M4 Max", { ram: 36 })?.bw).toBe(410);
+    expect(matchApple("Apple M4 Max", { ram: 64 })?.bw).toBe(546);
+    expect(matchApple("Apple M4 Max", { cpuCores: 16 })?.gpuCores).toBe(40);
+  });
+
   it("matches M3 Max with correct base RAM", () => {
     const result = matchApple("Apple M3 Max");
     expect(result).not.toBeNull();
@@ -864,5 +875,135 @@ describe("real-world scenarios", () => {
     const hw = makeHW({ estimatedVRAM: 6, memoryBandwidth: 192 });
     expect(evaluateModel(3, hw)).toBe("can-run");
     expect(evaluateModel(8, hw)).toBe("cannot-run");
+  });
+});
+
+// ── Masked GPU names (Firefox) ───────────────────────────────
+
+describe("masked GPU renderer", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function stubBrowser(
+    { renderer, vendor, ua = "Windows NT 10.0", cores = 16, gpu, deviceMemory }:
+    { renderer: string; vendor: string; ua?: string; cores?: number; gpu?: unknown; deviceMemory?: number },
+  ) {
+    vi.stubGlobal("navigator", {
+      userAgent: `Mozilla/5.0 (${ua}; rv:150.0) Gecko/20100101 Firefox/150.0`,
+      hardwareConcurrency: cores,
+      ...(gpu ? { gpu } : {}),
+      ...(deviceMemory ? { deviceMemory } : {}),
+    });
+    vi.stubGlobal("document", {
+      createElement: () => ({ getContext: (kind: string) => kind.startsWith("webgl") ? {
+        getExtension: () => ({ UNMASKED_RENDERER_WEBGL: 1, UNMASKED_VENDOR_WEBGL: 2 }),
+        getParameter: (parameter: number) => parameter === 1 ? renderer : vendor,
+      } : null }),
+    });
+  }
+
+  it("recognizes placeholders and leaves real names alone", () => {
+    expect(isSanitizedRenderer("GeForce GTX 980, or similar")).toBe(true);
+    expect(isSanitizedRenderer(
+      "ANGLE (NVIDIA, NVIDIA GeForce GTX 980 Direct3D11 vs_5_0 ps_5_0), or similar",
+    )).toBe(true);
+    expect(isSanitizedRenderer("Generic Renderer")).toBe(true);
+    expect(isSanitizedRenderer("NVIDIA GeForce GTX 980")).toBe(false);
+    expect(isSanitizedRenderer(null)).toBe(false);
+  });
+
+  it("only guesses specs for integrated placeholders", () => {
+    expect(getSanitizedGpuFallback("Radeon HD 3200 Graphics, or similar", "AMD")).not.toBeNull();
+    expect(getSanitizedGpuFallback("Intel(R) HD Graphics, or similar", "Intel")).not.toBeNull();
+    expect(getSanitizedGpuFallback("Intel(R) Arc(TM) A750 Graphics, or similar", "Intel")).toBeNull();
+    expect(getSanitizedGpuFallback("GeForce GTX 980, or similar", "NVIDIA Corporation")).toBeNull();
+  });
+
+  // Firefox has no deviceMemory. A browser that reports it must not turn the
+  // hidden card into a CPU-only machine graded on system RAM.
+  it.each([undefined, 32])("does not grade an unknown NVIDIA card (deviceMemory %s)", async (deviceMemory) => {
+    stubBrowser({ renderer: "GeForce GTX 980, or similar", vendor: "NVIDIA Corporation", deviceMemory });
+    const hw = await detectHardware();
+    expect(hw.gpuSanitized).toBe(true);
+    expect(hw.gpuEstimated).toBe(false);
+    expect(hw.estimatedVRAM).toBeNull();
+    expect(hw.memoryBandwidth).toBeNull();
+    expect(evaluateModel(4, hw)).toBe("unknown");
+    expect(getDisplayName(hw)).toBe("GPU hidden by browser");
+  });
+
+  it("estimates an integrated GPU as shared memory", async () => {
+    stubBrowser({ renderer: "Radeon HD 3200 Graphics, or similar", vendor: "AMD" });
+    const hw = await detectHardware();
+    expect(hw).toMatchObject({
+      gpuSanitized: true, gpuEstimated: true, totalUsableRAM: 16, memoryBandwidth: 55, estimatedVRAM: null,
+    });
+    expect(evaluateModel(4, hw)).toBe("can-run");
+  });
+
+  it("identifies a masked Mac by measurement instead of as an 8 GB M1", async () => {
+    stubBrowser({
+      renderer: "Apple M1, or similar", vendor: "Apple", ua: "Macintosh; Intel Mac OS X 10.15", cores: 14,
+    });
+    const hw = await detectHardware();
+    expect(hw.isAppleSilicon).toBe(true);
+    expect(hw.gpuSanitized).toBe(false);
+    expect(hw.deviceName).toMatch(/^Apple M\d/);
+    expect(hw.deviceName).not.toBe("Apple M1");
+  });
+
+  it("uses the WebGPU adapter's name when that one is not masked", async () => {
+    stubBrowser({
+      renderer: "GeForce GTX 980, or similar", vendor: "NVIDIA Corporation",
+      gpu: { requestAdapter: async () => ({ info: { description: "NVIDIA GeForce RTX 4090" }, limits: {} }) },
+    });
+    const hw = await detectHardware();
+    expect(hw.gpuSanitized).toBe(false);
+    expect(hw.estimatedVRAM).toBe(24);
+    expect(getDisplayName(hw)).toBe("NVIDIA GeForce RTX 4090");
+  });
+
+  it("stops being masked once the visitor picks a device", async () => {
+    stubBrowser({ renderer: "GeForce GTX 980, or similar", vendor: "NVIDIA Corporation" });
+    const hw = applyOverrides(await detectHardware(), getDeviceOverrides("gpu:RTX 4090")!);
+    expect(hw.gpuSanitized).toBe(false);
+    expect(hw.estimatedVRAM).toBe(24);
+  });
+});
+
+describe("WebGPU benchmarks", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks for a fresh adapter each time, since one adapter yields one device", async () => {
+    const pass = { setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} };
+    const makeDevice = () => ({
+      createShaderModule: () => ({}),
+      createBuffer: () => ({ destroy() {} }),
+      createComputePipeline: () => ({ getBindGroupLayout: () => ({}) }),
+      createBindGroup: () => ({}),
+      createCommandEncoder: () => ({ beginComputePass: () => pass, finish: () => ({}) }),
+      queue: { submit() {}, onSubmittedWorkDone: async () => {} },
+      destroy() {},
+    });
+    const devices = vi.fn();
+    const requestAdapter = async () => {
+      let consumed = false;
+      return {
+        info: {},
+        limits: {},
+        requestDevice: async () => {
+          if (consumed) throw new Error("adapter is consumed");
+          consumed = true;
+          devices();
+          return makeDevice();
+        },
+      };
+    };
+    vi.stubGlobal("GPUBufferUsage", { STORAGE: 128 });
+    vi.stubGlobal("navigator", {
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64)", hardwareConcurrency: 8, gpu: { requestAdapter },
+    });
+    vi.stubGlobal("document", { createElement: () => ({ getContext: () => null }) });
+    await detectHardware();
+    expect(devices).toHaveBeenCalledTimes(2); // cores, then bandwidth
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { models, getEvaluationOptions, isDiffusionModel } from "../src/data/models";
 import {
-  computeDiffusionScore,
+  computeFitScore,
   computeScore,
   evaluateModelComplete,
   scoreToGrade,
@@ -265,7 +265,7 @@ describe("a tight fit never grades below an offloaded one", () => {
 // ── Diffusion grades follow fit ──────────────────────────────
 
 describe("a diffusion model that fits is not graded as barely running", () => {
-  // Before computeDiffusionScore, a missing speed estimate got a flat neutral
+  // Before computeFitScore, a missing speed estimate got a flat neutral
   // term: Wan 2.1 1.3B fit comfortably on a 4090 and still graded D.
   const order: Grade[] = ["F", "D", "C", "B", "A", "S"];
   const rank = (g: Grade) => order.indexOf(g);
@@ -320,7 +320,7 @@ describe("a diffusion model that fits is not graded as barely running", () => {
   });
 
   it("leaves autoregressive scoring alone", () => {
-    expect(computeDiffusionScore("cannot-run", 5, 50)).toBe(0);
+    expect(computeFitScore("cannot-run", 5, 50)).toBe(0);
     const llm = models.find((m) => m.id === "qwen3-vl-8b")!;
     const q4 = quantOf("qwen3-vl-8b", "Q4_K_M");
     const r = evaluateModelComplete(q4.vramGB, RTX_4090, llm.paramsBillions, getEvaluationOptions(llm));

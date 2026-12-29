@@ -3,6 +3,8 @@ import Footer from "@/components/Footer.astro"
 import {
   models,
   getActiveParamsBillions,
+  getDefaultQuantIndex,
+  getMemoryProfile,
   isCommercialLicense,
   isCurrentInLineage,
   LICENSE_LIST,
@@ -85,6 +87,12 @@ const scriptI18n = {
     F: t("modelList.grades.F"),
     unknown: t("modelList.grades.unknown"),
   },
+  picksEmpty: t("picks.empty"),
+  picksNeedGpu: t("picks.needGpu"),
+  gpuHidden: t("modelList.gpuHidden"),
+  gpuHiddenHint: t("modelList.gpuHiddenHint"),
+  capacityMasked: t("modelList.capacityMasked"),
+  capacityMaskedEstimate: t("modelList.capacityMaskedEstimate"),
   capacityUnified: t("modelList.capacityUnified"),
   capacityNoGpu: t("modelList.capacityNoGpu"),
   capacityDiscrete: t("modelList.capacityDiscrete"),
@@ -210,7 +218,7 @@ function ctxLabel(n: number): string {
         </select>
       </span>
       <!-- Bandwidth -->
-      <span id="hw-bw" class="hidden inline-flex items-center gap-1.5">
+      <span id="hw-bw" class="hidden [&:not(.hidden)]:inline-flex items-center gap-1.5">
         <span class="text-edge/40">|</span>
         <span
           data-tooltip={t("modelList.bandwidthTooltip")}
@@ -228,7 +236,7 @@ function ctxLabel(n: number): string {
         <select id="hw-bw-select" class="hw-editable-select"></select>
       </span>
       <!-- System RAM -->
-      <span id="hw-sysram" class="hidden inline-flex items-center gap-1.5">
+      <span id="hw-sysram" class="hidden [&:not(.hidden)]:inline-flex items-center gap-1.5">
         <span class="text-edge/40">|</span>
         <span
           data-tooltip={t("modelList.sysramTooltip")}
@@ -246,7 +254,7 @@ function ctxLabel(n: number): string {
         <select id="hw-sysram-select" class="hw-editable-select"></select>
       </span>
       <!-- GPU Cores -->
-      <span id="hw-gpu-cores" class="hidden inline-flex items-center gap-1.5">
+      <span id="hw-gpu-cores" class="hidden [&:not(.hidden)]:inline-flex items-center gap-1.5">
         <span class="text-edge/40">|</span>
         <span
           data-tooltip={t("modelList.gpuCoresTooltip")}
@@ -468,9 +476,10 @@ function ctxLabel(n: number): string {
               data-model-id={model.id}
               data-model-name={model.name}
               data-quants={JSON.stringify(model.quants)}
+              data-selected-quant={getDefaultQuantIndex(model)}
               data-params={model.paramsBillions}
               data-active-params={getActiveParamsBillions(model)}
-              data-memory-profile={model.memoryProfile ?? "autoregressive"}
+              data-memory-profile={getMemoryProfile(model)}
               data-arch={model.architecture}
               data-uses={model.useCase.join(",")}
               data-provider={model.provider}
@@ -548,7 +557,7 @@ function ctxLabel(n: number): string {
                         <button
                           type="button"
                           data-quant-btn={i}
-                          class:list={["nd-quant-btn", { "is-active": i === 2 }]}
+                          class:list={["nd-quant-btn", { "is-active": i === getDefaultQuantIndex(model) }]}
                         >
                           {q.name}
                         </button>
@@ -590,9 +599,10 @@ function ctxLabel(n: number): string {
               data-model-id={model.id}
               data-model-name={model.name}
               data-quants={JSON.stringify(model.quants)}
+              data-selected-quant={getDefaultQuantIndex(model)}
               data-params={model.paramsBillions}
               data-active-params={getActiveParamsBillions(model)}
-              data-memory-profile={model.memoryProfile ?? "autoregressive"}
+              data-memory-profile={getMemoryProfile(model)}
               data-arch={model.architecture}
               data-uses={model.useCase.join(",")}
               data-provider={model.provider}
@@ -666,7 +676,7 @@ function ctxLabel(n: number): string {
                         <button
                           type="button"
                           data-quant-btn={i}
-                          class:list={["nd-quant-btn", { "is-active": i === 2 }]}
+                          class:list={["nd-quant-btn", { "is-active": i === getDefaultQuantIndex(model) }]}
                         >
                           {q.name}
                         </button>
@@ -746,6 +756,7 @@ function ctxLabel(n: number): string {
   } from "@/lib/hardware"
   import type {
     HardwareInfo,
+    MemoryProfile,
     ModelStatus,
     Grade,
     GradeInfo,
@@ -759,6 +770,12 @@ function ctxLabel(n: number): string {
 
   interface ScriptI18n {
     gradeLabels: { S: string; A: string; B: string; C: string; D: string; F: string; unknown: string }
+    picksEmpty: string
+    picksNeedGpu: string
+    gpuHidden: string
+    gpuHiddenHint: string
+    capacityMasked: string
+    capacityMaskedEstimate: string
     capacityUnified: string
     capacityNoGpu: string
     capacityDiscrete: string
@@ -918,10 +935,21 @@ function ctxLabel(n: number): string {
     if (hw.isAppleSilicon) {
       return hw.totalUsableRAM ?? Math.round((hw.ramGB ?? 0) * 0.75)
     }
+    // Same shared-memory budget evaluateModel() applies when there is no VRAM figure.
+    if (hw.gpuEstimated) return Math.round((hw.totalUsableRAM ?? 0) * 0.7)
     return hw.estimatedVRAM ?? 0
   }
 
+  /** The browser hid the GPU and left no memory figure: nothing can be graded yet. */
+  function needsGpuChoice(hw: HardwareInfo): boolean {
+    return !!hw.gpuSanitized && !hw.totalUsableRAM
+  }
+
   function capacityMetaText(hw: HardwareInfo, usable: number): string {
+    if (needsGpuChoice(hw)) return I18N.capacityMasked
+    if (hw.gpuEstimated) {
+      return fillTemplate(I18N.capacityMaskedEstimate, { ram: hw.totalUsableRAM ?? "—" })
+    }
     if (hw.isAppleSilicon) {
       return fillTemplate(I18N.capacityUnified, {
         ram: hw.ramGB ?? hw.totalUsableRAM ?? "—",
@@ -970,7 +998,7 @@ function ctxLabel(n: number): string {
     if (deviceSelect) {
       populateDeviceSelect(
         deviceSelect,
-        getDisplayName(detectedHW),
+        detectedHW.gpuSanitized ? I18N.gpuHidden : getDisplayName(detectedHW),
         overrides.device,
       )
     }
@@ -1190,7 +1218,7 @@ function ctxLabel(n: number): string {
   function updateModelRow(
     row: HTMLElement,
     hw: HardwareInfo,
-    quantIndex: number = 2,
+    quantIndex: number,
   ) {
     const quants = JSON.parse(row.dataset.quants || "[]")
     const quant = quants[quantIndex] || quants[0]
@@ -1207,7 +1235,7 @@ function ctxLabel(n: number): string {
       grade,
     } = evaluateModelComplete(vram, hw, params, {
       activeParamsBillions: activeParams,
-      memoryProfile: row.dataset.memoryProfile === "diffusion" ? "diffusion" : "autoregressive",
+      memoryProfile: row.dataset.memoryProfile as MemoryProfile,
     })
     const gradeInfo = GRADES[grade as Grade]
 
@@ -1282,7 +1310,7 @@ function ctxLabel(n: number): string {
 
   function updateAllRows(hw: HardwareInfo) {
     $$("[data-model-id]").forEach((row) => {
-      const qi = parseInt(row.dataset.selectedQuant || "2")
+      const qi = parseInt(row.dataset.selectedQuant || "0")
       updateModelRow(row, hw, qi)
     })
     updateSummary()
@@ -1323,12 +1351,14 @@ function ctxLabel(n: number): string {
     const countEl = $("#nd-count")
     const totalEl = $("#nd-total")
     const slowEl = $("#nd-count-slow")
-    if (countEl) countEl.textContent = String(runnable)
+    if (countEl) countEl.textContent = needsGpuChoice(currentHW) ? "—" : String(runnable)
     if (totalEl) totalEl.textContent = String(total)
     if (slowEl) {
-      slowEl.textContent = offloaded
-        ? `+${offloaded} ${I18N.verdictOffloadNote}`
-        : ""
+      slowEl.textContent = currentHW.gpuSanitized
+        ? I18N.gpuHiddenHint
+        : offloaded
+          ? `+${offloaded} ${I18N.verdictOffloadNote}`
+          : ""
     }
   }
 
@@ -1429,7 +1459,11 @@ function ctxLabel(n: number): string {
       })
 
       list.hidden = picked.length === 0
-      if (empty) empty.hidden = picked.length > 0
+      if (empty) {
+        empty.hidden = picked.length > 0
+        // Nothing was graded, so "nothing runs here" would be a false verdict.
+        empty.textContent = needsGpuChoice(currentHW) ? I18N.picksNeedGpu : I18N.picksEmpty
+      }
     })
   }
 
@@ -1486,9 +1520,9 @@ function ctxLabel(n: number): string {
           const qA = JSON.parse(rowA.dataset.quants || "[]")
           const qB = JSON.parse(rowB.dataset.quants || "[]")
           const vA =
-            qA[parseInt(rowA.dataset.selectedQuant || "2")]?.vramGB || 0
+            qA[parseInt(rowA.dataset.selectedQuant || "0")]?.vramGB || 0
           const vB =
-            qB[parseInt(rowB.dataset.selectedQuant || "2")]?.vramGB || 0
+            qB[parseInt(rowB.dataset.selectedQuant || "0")]?.vramGB || 0
           return vA - vB
         }
         case "downloads": {

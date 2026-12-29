@@ -3,6 +3,16 @@
 export interface HardwareInfo {
   gpuRenderer: string | null;
   gpuVendor: string | null;
+  /**
+   * The browser masked the GPU name (Firefox does this by default), so the
+   * detected hardware is not trustworthy and the visitor should pick a device.
+   */
+  gpuSanitized?: boolean;
+  /**
+   * The specs come from a conservative vendor-based fallback for a masked GPU,
+   * not from an identified model. The UI labels them as estimates.
+   */
+  gpuEstimated?: boolean;
   gpuCores: number | null;
   ramGB: number | null;
   estimatedVRAM: number | null;
@@ -390,7 +400,7 @@ export const APPLE_DB: Record<string, { ram: number; bw: number; cpuCores: numbe
   "m5 max": { ram: 36, bw: 614, cpuCores: 18, gpuCores: 40 }, // corregido
   "m5 pro": { ram: 24, bw: 307, cpuCores: 18, gpuCores: 20 }, // corregido
   "m5": { ram: 16, bw: 153, cpuCores: 10, gpuCores: 10 }, // corregido bw
-  "m4 max": { ram: 36, bw: 546, cpuCores: 16, gpuCores: 40 }, // corregido
+  "m4 max": { ram: 36, bw: 410, cpuCores: 14, gpuCores: 32 }, // base bin; see appleChipProfile
   "m4 pro": { ram: 24, bw: 273, cpuCores: 14, gpuCores: 20 }, // corregido
   "m4": { ram: 16, bw: 120, cpuCores: 10, gpuCores: 10 },
   "m3 ultra": { ram: 96, bw: 819, cpuCores: 32, gpuCores: 80 }, // corregido
@@ -406,6 +416,28 @@ export const APPLE_DB: Record<string, { ram: number; bw: number; cpuCores: numbe
   "m1 pro": { ram: 16, bw: 200, cpuCores: 10, gpuCores: 16 }, // corregido
   "m1": { ram: 8, bw: 68, cpuCores: 8, gpuCores: 8 }, // corregido a top bin
 };
+
+interface AppleConfiguration {
+  cpuCores?: number | null;
+  gpuCores?: number | null;
+  ram?: number | null;
+}
+
+/**
+ * Specs for a chip in a given configuration. The M4 Max ships with two memory
+ * buses: the 14-core CPU / 32-core GPU bin (the only one sold with 36 GB) runs
+ * at 410 GB/s, the 16-core / 40-core bin at 546 GB/s.
+ * https://support.apple.com/en-us/121553
+ */
+export function appleChipProfile(chip: string, config: AppleConfiguration = {}) {
+  if (chip === "m4 max") {
+    const full = config.gpuCores ? config.gpuCores === 40
+      : config.cpuCores ? config.cpuCores === 16
+      : (config.ram ?? 0) >= 48;
+    if (full) return { ram: 48, bw: 546, cpuCores: 16, gpuCores: 40 };
+  }
+  return APPLE_DB[chip];
+}
 
 // ── Mobile GPU Database (Android) ──────────────────────────
 //
@@ -539,7 +571,8 @@ function identifyAppleChip(signals: {
   let bestChip: string | null = null;
   let bestScore = -1;
 
-  for (const [chip, data] of Object.entries(APPLE_DB)) {
+  for (const chip of Object.keys(APPLE_DB)) {
+    const data = appleChipProfile(chip, { cpuCores, ram: estimatedRAM })!;
     let score = 0;
 
     // Bandwidth — strongest when from WebGPU (accurate), nearly useless from WebGL
@@ -588,6 +621,53 @@ function identifyAppleChip(signals: {
 
 // ── Detection ──────────────────────────────────────────────
 
+/**
+ * Firefox masks the real GPU name for privacy by default
+ * (`webgl.sanitize-unmasked-renderer`). The placeholders look like real
+ * hardware — every recent GeForce reads "GeForce GTX 980, or similar", every
+ * Mac "Apple M1, or similar" — but must never be scored as that GPU.
+ */
+export function isSanitizedRenderer(renderer: string | null | undefined): boolean {
+  if (!renderer) return false;
+  const name = renderer.trim().toLowerCase();
+  return name.endsWith("or similar") || name === "generic renderer";
+}
+
+export interface SanitizedGpuFallback {
+  ramGB: number;
+  bandwidth: number;
+}
+
+/**
+ * A masked renderer still tells the coarse vendor family. For the common
+ * integrated-GPU placeholders that is enough for a conservative shared-memory
+ * profile, so the page shows results instead of an empty state. Discrete
+ * placeholders span 2 GB to 32 GB cards, so those return null: no guess.
+ */
+export function getSanitizedGpuFallback(
+  renderer: string | null | undefined,
+  vendor: string | null | undefined,
+): SanitizedGpuFallback | null {
+  if (!renderer) return null;
+  const r = renderer.toLowerCase();
+  const v = (vendor ?? "").toLowerCase();
+
+  // AMD's catch-all placeholder, where most modern AMD APUs land.
+  if ((v.includes("amd") || v.includes("ati") || r.includes("radeon"))
+    && r.includes("radeon hd 3200")) {
+    return { ramGB: 16, bandwidth: 55 };
+  }
+
+  // Intel integrated placeholders. Arc is a discrete family, so it is excluded.
+  if ((v.includes("intel") || r.includes("intel"))
+    && !r.includes("arc")
+    && (r.includes("hd graphics") || r.includes("uhd") || r.includes("iris") || r.includes("945gm"))) {
+    return { ramGB: 16, bandwidth: 50 };
+  }
+
+  return null;
+}
+
 function getGPUInfo(): { renderer: string | null; vendor: string | null } {
   try {
     const canvas = document.createElement("canvas");
@@ -634,10 +714,13 @@ export function parseVRAMFromName(renderer: string): number | null {
   return null;
 }
 
-export function matchApple(renderer: string): { ram: number; bw: number; cpuCores: number; gpuCores: number } | null {
+export function matchApple(
+  renderer: string,
+  config: AppleConfiguration = {},
+): { ram: number; bw: number; cpuCores: number; gpuCores: number } | null {
   const lower = renderer.toLowerCase();
-  for (const [chip, data] of Object.entries(APPLE_DB)) {
-    if (lower.includes(chip)) return data;
+  for (const chip of Object.keys(APPLE_DB)) {
+    if (lower.includes(chip)) return appleChipProfile(chip, config) ?? null;
   }
   if (lower.includes("apple")) return APPLE_DB["m1"] ?? null;
   return null;
@@ -750,9 +833,19 @@ const GFLOPS_PER_CORE: Record<string, number> = {
   arm: 8,
 };
 
+// An adapter is "consumed" by its first requestDevice(), so each benchmark needs
+// its own. Sharing one made the second benchmark throw and silently return null.
+async function requestBenchmarkDevice(adapter: any): Promise<any> {
+  let fresh: any = null;
+  try {
+    fresh = await (navigator as any).gpu?.requestAdapter();
+  } catch {}
+  return (fresh ?? adapter).requestDevice();
+}
+
 async function estimateGPUCores(adapter: any, vendor: string | null): Promise<number | null> {
   try {
-    const device = await adapter.requestDevice();
+    const device = await requestBenchmarkDevice(adapter);
     const numElements = 512 * 1024;
     const iterations = 512;
 
@@ -824,7 +917,7 @@ async function estimateGPUCores(adapter: any, vendor: string | null): Promise<nu
 
 async function estimateBandwidthFromWebGPU(adapter: any): Promise<number | null> {
   try {
-    const device = await adapter.requestDevice();
+    const device = await requestBenchmarkDevice(adapter);
     const numElements = 4 * 1024 * 1024;
     const byteSize = numElements * 16;
 
@@ -1075,15 +1168,23 @@ function estimateVRAMFromWebGPU(adapter: any): number | null {
 
 export async function detectHardware(): Promise<HardwareInfo> {
   const deviceMemory = (navigator as any).deviceMemory || null;
-  const { renderer, vendor } = getGPUInfo();
+  const gpuInfo = getGPUInfo();
+  // A masked renderer is a privacy placeholder, not hardware: never match on it.
+  const sanitized = isSanitizedRenderer(gpuInfo.renderer);
+  const renderer = sanitized ? null : gpuInfo.renderer;
+  const vendor = gpuInfo.vendor;
   const platform = detectPlatform();
 
   const cpuBenchmark = runCPUBenchmark();
   const webgpuInfo = await getWebGPUInfo();
 
   let isApple = renderer ? isAppleSiliconCheck(renderer) : false;
-  const gpuMatch = renderer ? matchGPU(renderer) : null;
-  let appleMatch = renderer ? matchApple(renderer) : null;
+  // When the WebGL name is masked, the WebGPU adapter may still name the GPU.
+  const gpuMatch = (renderer ? matchGPU(renderer) : null)
+    ?? (sanitized && webgpuInfo.device ? matchGPU(webgpuInfo.device) : null);
+  const appleMatch = renderer
+    ? matchApple(renderer, { cpuCores: navigator.hardwareConcurrency })
+    : null;
   const parsedVRAM = renderer ? parseVRAMFromName(renderer) : null;
   const isMobile = platform === "iOS" || platform === "Android";
 
@@ -1091,8 +1192,13 @@ export async function detectHardware(): Promise<HardwareInfo> {
   // until WebGPU/WebGL benchmarks provide real hardware measurements
   const rendererHasSpecificChip = renderer ? /\bm[1-9]\b/i.test(renderer) : false;
   const deferAppleId = platform === "macOS" && !rendererHasSpecificChip
-    && (isApple || vendor?.toLowerCase().includes("apple") === true);
+    && (isApple || `${vendor} ${gpuInfo.renderer}`.toLowerCase().includes("apple"));
   if (deferAppleId) isApple = true;
+
+  // Macs are excluded: Firefox's "Apple M1, or similar" goes through the same
+  // measured identification as Safari's nameless "Apple GPU" below.
+  const maskedGpu = sanitized && !gpuMatch && !deferAppleId;
+  let gpuEstimated = false;
 
   let totalUsableRAM: number | null = null;
   let estimatedVRAM: number | null = null;
@@ -1124,6 +1230,17 @@ export async function detectHardware(): Promise<HardwareInfo> {
     memoryBandwidth = gpuMatch.bw;
     gpuCores = gpuMatch.cores;
     totalUsableRAM = estimatedVRAM;
+  } else if (maskedGpu) {
+    const fallback = getSanitizedGpuFallback(gpuInfo.renderer, vendor);
+    if (fallback) {
+      totalUsableRAM = deviceMemory == null || deviceMemory >= 8
+        ? fallback.ramGB
+        : deviceMemory;
+      memoryBandwidth = fallback.bandwidth;
+      gpuEstimated = true;
+    }
+    // Otherwise leave memory unknown. Grading against system RAM would answer
+    // for a CPU-only machine when there is a discrete card we cannot name.
   } else {
     totalUsableRAM = deviceMemory;
     if (parsedVRAM) {
@@ -1133,12 +1250,12 @@ export async function detectHardware(): Promise<HardwareInfo> {
   }
 
   // Fallback: estimate GPU cores via WebGPU compute benchmark
-  if (!gpuCores && webgpuInfo.adapter) {
+  if (!gpuCores && !maskedGpu && webgpuInfo.adapter) {
     gpuCores = await estimateGPUCores(webgpuInfo.adapter, vendor);
   }
 
   // Fallback: estimate VRAM via WebGPU maxBufferSize for discrete desktop GPUs
-  if (!estimatedVRAM && !isApple && !isMobile && webgpuInfo.adapter) {
+  if (!estimatedVRAM && !isApple && !isMobile && !maskedGpu && webgpuInfo.adapter) {
     const webgpuVRAM = estimateVRAMFromWebGPU(webgpuInfo.adapter);
     if (webgpuVRAM) {
       estimatedVRAM = webgpuVRAM;
@@ -1147,16 +1264,17 @@ export async function detectHardware(): Promise<HardwareInfo> {
   }
 
   // Fallback chain for bandwidth estimation:
-  // 1. WebGPU copy benchmark (most accurate)
-  if (!memoryBandwidth && webgpuInfo.adapter) {
-    memoryBandwidth = await estimateBandwidthFromWebGPU(webgpuInfo.adapter);
+  // 1. WebGPU copy benchmark (most accurate; also refines the masked-GPU fallback)
+  if ((!memoryBandwidth || gpuEstimated) && webgpuInfo.adapter) {
+    memoryBandwidth = (await estimateBandwidthFromWebGPU(webgpuInfo.adapter)) ?? memoryBandwidth;
   }
-  // 2. WebGL2 texture-read benchmark
-  if (!memoryBandwidth) {
+  // 2. WebGL2 texture-read benchmark. Skipped for masked GPUs, like the heuristic
+  // below: with no known VRAM to pair it with, a bandwidth figure means nothing.
+  if (!memoryBandwidth && !maskedGpu) {
     memoryBandwidth = estimateBandwidthFromWebGL();
   }
   // 3. Heuristic based on GPU vendor, name, and VRAM
-  if (!memoryBandwidth) {
+  if (!memoryBandwidth && !maskedGpu) {
     memoryBandwidth = estimateBandwidthHeuristic(renderer, vendor, estimatedVRAM ?? parsedVRAM, platform);
   }
 
@@ -1176,7 +1294,10 @@ export async function detectHardware(): Promise<HardwareInfo> {
     });
 
     if (chipName && APPLE_DB[chipName]) {
-      const data = APPLE_DB[chipName];
+      const data = appleChipProfile(chipName, {
+        cpuCores: navigator.hardwareConcurrency,
+        ram: ramSignal,
+      })!;
       totalUsableRAM = data.ram;
       memoryBandwidth = data.bw;
       gpuCores = data.gpuCores;
@@ -1196,8 +1317,10 @@ export async function detectHardware(): Promise<HardwareInfo> {
   }
 
   return {
-    gpuRenderer: renderer,
+    gpuRenderer: renderer ?? (gpuMatch ? webgpuInfo.device : null),
     gpuVendor: vendor,
+    gpuSanitized: sanitized && !gpuMatch && !deviceName,
+    gpuEstimated,
     gpuCores,
     ramGB: totalUsableRAM,
     estimatedVRAM,
@@ -1347,19 +1470,20 @@ export function computeScore(status: ModelStatus, toksPerSec: number | null, par
 }
 
 /**
- * Score for image/video generators, which have no tokens/s estimate.
+ * Score for models with no tokens/s estimate: image/video generators and
+ * single-pass decision models.
  *
  * `computeScore` gives a missing speed a flat neutral term, which caps a model
  * that fits with room to spare at B and drops one that merely fits (`can-run`,
- * "comfortable" in the API) to D, "Barely runs". For a diffusion pipeline the
- * fit *is* the whole signal: its `vramGB` already includes the activation peak.
+ * "comfortable" in the API) to D, "Barely runs". For these models the fit *is*
+ * the whole signal (a diffusion `vramGB` already includes the activation peak).
  * So each status gets its own band and headroom places the model within it:
  *
  *   can-run       55–84  B..A   fits; never S, since speed is unknown
  *   tight         20–55  D..C   fits only just
  *   can-run-slow   0–60  D..C   offloads (scoreToGrade caps it at C)
  */
-export function computeDiffusionScore(status: ModelStatus, paramsBillions: number, memPct: number | null = null): number {
+export function computeFitScore(status: ModelStatus, paramsBillions: number, memPct: number | null = null): number {
   if (status === "cannot-run" || status === "unknown") return 0;
 
   let headroomScore = 45;
@@ -1405,17 +1529,17 @@ export interface ModelEvaluation {
   grade: Grade;
 }
 
-/** Mirrors `MemoryProfile` in @canirun/models. Kept local to avoid a package cycle. */
-export type MemoryProfile = "autoregressive" | "diffusion";
+/** Mirrors `MemoryProfile` in @ainaidee/models. Kept local to avoid a package cycle. */
+export type MemoryProfile = "autoregressive" | "diffusion" | "decision";
 
 export interface ModelEvaluationOptions {
   /** Parameters active per token. Fit and memory usage still use total VRAM. */
   activeParamsBillions?: number;
   /**
-   * Defaults to `autoregressive`. `diffusion` suppresses the tokens/s estimate:
-   * image and video generators do not emit tokens, and their runtime is bound by
-   * the denoising loop rather than by memory bandwidth, so the bandwidth roofline
-   * below does not describe them.
+   * Defaults to `autoregressive`. The other two suppress the tokens/s estimate,
+   * because the bandwidth roofline below describes a text decode loop that they
+   * do not have: `diffusion` generators are bound by the denoising loop, and
+   * `decision` models answer in a single forward pass.
    */
   memoryProfile?: MemoryProfile;
 }
@@ -1434,15 +1558,16 @@ export function evaluateModelComplete(
     ? Math.max(0.5, vramGB * (activeParams / paramsBillions))
     : vramGB;
   const status = evaluateModel(vramGB, hw);
-  const isDiffusion = options.memoryProfile === "diffusion";
-  const toksPerSec = isDiffusion
+  const decodesText = (options.memoryProfile ?? "autoregressive") === "autoregressive";
+  // A model that does not run has no speed to report either.
+  const toksPerSec = !decodesText || status === "cannot-run" || status === "unknown"
     ? null
     : estimateTokensPerSecond(speedWorkingSetGB, hw, { residentModelGB: vramGB });
   const memPct = memoryPercentage(vramGB, hw);
-  // Diffusion has no speed estimate, so it is graded on fit and headroom alone.
-  const score = isDiffusion
-    ? computeDiffusionScore(status, paramsBillions, memPct)
-    : computeScore(status, toksPerSec, paramsBillions, memPct);
+  // Without a decode loop there is no speed to score: grade fit and headroom alone.
+  const score = decodesText
+    ? computeScore(status, toksPerSec, paramsBillions, memPct)
+    : computeFitScore(status, paramsBillions, memPct);
   const grade = scoreToGrade(score, status);
   return { status, toksPerSec, memPct, score, grade };
 }
@@ -1450,6 +1575,7 @@ export function evaluateModelComplete(
 export function getDisplayName(hw: HardwareInfo): string {
   if (hw.deviceName) return hw.deviceName;
   if (hw.gpuRenderer) return cleanGPUName(hw.gpuRenderer);
+  if (hw.gpuSanitized) return "GPU hidden by browser";
   return "Unknown";
 }
 
@@ -1510,6 +1636,11 @@ export function applyOverrides(hw: HardwareInfo, overrides?: HardwareOverrides):
   const o = overrides ?? getHardwareOverrides();
   if (Object.keys(o).length === 0) return hw;
   const result = { ...hw };
+  // Memory the visitor picked (every device preset sets it) replaces the masked GPU.
+  if (o.ramGB !== undefined) {
+    result.gpuSanitized = false;
+    result.gpuEstimated = false;
+  }
   if (o.isAppleSilicon !== undefined) result.isAppleSilicon = o.isAppleSilicon;
   if (o.isMobile !== undefined) result.isMobile = o.isMobile;
   if (o.estimatedVRAM !== undefined) result.estimatedVRAM = o.estimatedVRAM;
@@ -1583,7 +1714,7 @@ export function getDeviceOverrides(deviceKey: string): HardwareOverrides | null 
 
 export const RAM_OPTIONS = [2, 4, 6, 8, 12, 16, 18, 24, 32, 36, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024];
 export const SYSTEM_RAM_OPTIONS = [4, 8, 16, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024];
-export const BW_OPTIONS = [50, 68, 100, 120, 150, 153, 200, 224, 256, 273, 288, 300, 307, 346, 360, 408, 432, 448, 504, 546, 614, 672, 768, 819, 960, 1008, 1024, 1792, 2039, 3350, 4000];
+export const BW_OPTIONS = [50, 68, 100, 120, 150, 153, 200, 224, 256, 273, 288, 300, 307, 346, 360, 408, 410, 432, 448, 504, 546, 614, 672, 768, 819, 960, 1008, 1024, 1792, 2039, 3350, 4000];
 export function buildSelectOptions(presets: number[], detected: number | null): number[] {
   const set = new Set(presets);
   if (detected !== null && detected > 0) set.add(detected);
