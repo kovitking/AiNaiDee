@@ -1390,8 +1390,9 @@ function ctxLabel(n: number): string {
     const rest = $("#models-grid-rest")
     if (!featured || !rest) return
 
-    $$<HTMLAnchorElement>("a.nd-row-link").forEach((link) => {
+    $$<HTMLAnchorElement>("a.nd-row-link").forEach((link, i) => {
       if (!link.dataset.homeGrid) {
+        link.dataset.homeOrder = String(i)
         link.dataset.homeGrid =
           link.parentElement === featured ? "featured" : "rest"
       }
@@ -1443,9 +1444,11 @@ function ctxLabel(n: number): string {
         // Llama 3.1 8B on a 16GB Mac — the opposite of a recommendation. The
         // fit test above has already thrown out anything that does not run, so
         // among survivors the biggest model is the best answer: prefer
-        // can-run over tight, then most parameters (discounted for sub-4-bit
-        // weights, see getRankingParamsBillions), then score and finally the
-        // newer release as tie-breaks.
+        // can-run over tight, then most parameters (discounted for age and for
+        // sub-4-bit weights, see getRankingParamsBillions), then score and the
+        // newer release as tie-breaks. An exact tie (Gemma 4 31B and 31B-it)
+        // falls back to the rendered order; without that it kept whatever order
+        // the previously selected device had left the rows in.
         .sort((a, b) => {
           const rowA = a.querySelector<HTMLElement>("[data-model-id]")
           const rowB = b.querySelector<HTMLElement>("[data-model-id]")
@@ -1460,7 +1463,10 @@ function ctxLabel(n: number): string {
             parseInt(rowB?.dataset.score || "0") -
             parseInt(rowA?.dataset.score || "0")
           if (scoreDiff !== 0) return scoreDiff
-          return (rowB?.dataset.release || "").localeCompare(rowA?.dataset.release || "")
+          return (
+            (rowB?.dataset.release || "").localeCompare(rowA?.dataset.release || "") ||
+            Number(a.dataset.homeOrder) - Number(b.dataset.homeOrder)
+          )
         })
         .slice(0, PICK_LIMIT)
 

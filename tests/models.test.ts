@@ -249,11 +249,25 @@ describe("default quant", () => {
 
   it("ranks 1-bit weights below a full-size model of the same parameter count", () => {
     const rank = (id: string) => getRankingParamsBillions(models.find((m) => m.id === id)!);
-    expect(rank("bonsai-27b")).toBeCloseTo(6.75);
     expect(rank("bonsai-27b")).toBeLessThan(rank("gemma3-12b"));
-    // Everything else is graded at 4 bits and keeps its real parameter count.
-    const discounted = models.filter((m) => getRankingParamsBillions(m) !== m.paramsBillions).map((m) => m.id);
-    expect(discounted).toEqual(["bonsai-27b"]);
+    const bonsai = byId("bonsai-27b");
+    expect(getRankingParamsBillions(bonsai, [bonsai])).toBeCloseTo(6.75);
+  });
+
+  it("halves the ranking size of a model two years behind the newest one", () => {
+    const at = (releaseDate: string) =>
+      getRankingParamsBillions({ ...byId("gemma3-12b"), paramsBillions: 40, releaseDate }, [{ releaseDate: "2026-12" }]);
+    expect(at("2026-12")).toBe(40);
+    expect(at("2024-12")).toBeCloseTo(20, 1);
+    expect(at("2022-12")).toBeCloseTo(10, 1);
+  });
+
+  it("ranks recent models over larger old ones, but not over much larger recent ones", () => {
+    const rank = (id: string) => getRankingParamsBillions(byId(id));
+    expect(rank("mixtral-8x7b")).toBeLessThan(rank("qwen3.6-35b-a3b"));
+    expect(rank("command-r-35b")).toBeLessThan(rank("qwen3.8-27b"));
+    expect(rank("gemma4-12b-it")).toBeGreaterThan(rank("gemma3-12b"));
+    expect(rank("nemotron-dory-2.0-4b")).toBeLessThan(rank("gemma4-12b-it"));
   });
 
   // These list only Q4_K_M/Q6_K/Q8_0, so the third level is Q8_0. Grading that

@@ -151,15 +151,29 @@ export function getDefaultQuantIndex(model: Pick<AIModel, "quants">): number {
   return Math.max(0, model.quants.findIndex((q) => q.name === "Q4_K_M"));
 }
 
+/** Two years older than the newest model in the catalog halves the ranking size. */
+const RANKING_HALF_LIFE_MONTHS = 24;
+const MONTH_MS = (365.25 / 12) * 24 * 60 * 60 * 1000;
+
 /**
- * Parameter count to rank recommendations by. Parameters only compare across
- * models at similar precision, so a default quant below 4 bits counts for
- * proportionally less: Bonsai 27B at 1 bit ranks like a ~7B model at Q4, not
- * above every 12B. Revisit once independent benchmarks of 1-bit models exist.
+ * Parameter count to rank recommendations by, discounted for two things that
+ * make raw parameters a poor stand-in for capability:
+ *
+ * - Precision. A default quant below 4 bits counts for proportionally less, so
+ *   Bonsai 27B at 1 bit ranks like a ~7B model at Q4, not above every 12B.
+ *   Revisit once independent benchmarks of 1-bit models exist.
+ * - Age. Newer models do more per parameter; without this, Mixtral 8x7B (2023)
+ *   was the first coding pick on an RTX 5090. Measured against the newest
+ *   release in the catalog, not today, so the order only changes with the data.
  */
-export function getRankingParamsBillions(model: Pick<AIModel, "quants" | "paramsBillions">): number {
+export function getRankingParamsBillions(
+  model: Pick<AIModel, "quants" | "paramsBillions" | "releaseDate">,
+  catalog: readonly Pick<AIModel, "releaseDate">[] = models,
+): number {
   const bits = model.quants[getDefaultQuantIndex(model)]?.bits ?? 4;
-  return model.paramsBillions * Math.min(1, bits / 4);
+  const newest = Math.max(...catalog.map((m) => parseLineageReleaseTs(m.releaseDate)));
+  const ageMonths = Math.max(0, newest - parseLineageReleaseTs(model.releaseDate)) / MONTH_MS;
+  return model.paramsBillions * Math.min(1, bits / 4) * 0.5 ** (ageMonths / RANKING_HALF_LIFE_MONTHS);
 }
 
 /** `true` for image and video generators, which do not run on a llama.cpp stack. */

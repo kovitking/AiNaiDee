@@ -103,7 +103,7 @@ Package manager is **pnpm**, pinned to `11.1.3` via `packageManager`. Do not use
 | `pnpm build` | ~30s; emits `dist/client` + `dist/server/entry.mjs` |
 | `node dist/server/entry.mjs` | run the built site; `HOST` and `PORT` env, defaults `:4321` |
 | `pnpm preview` | serve the production build |
-| `pnpm test` | vitest, 356 tests across 11 files, ~1.5s |
+| `pnpm test` | vitest, 358 tests across 11 files, ~1.5s |
 | `pnpm packages:typecheck` | tsc on both workspace packages, <1s |
 | `pnpm check` | `astro check` over `src/`, `scripts/`, `tests/` — ~15s. **This is the only thing that typechecks `.astro` files and `src/**/*.ts`**; `packages:typecheck` covers neither |
 | `pnpm packages:build` | compiles `packages/compatibility` + `packages/models` to `dist/`, ~1.5s (not `runai`) |
@@ -480,7 +480,8 @@ out of. Two consequences worth knowing before editing the script:
   model runs, so sorting by it recommends TinyLlama 1.1B over Llama 3.1 8B. The fit test already
   discards what cannot run, so the ranking is: `can-run` before `tight`, then most parameters, then
   score and the newer release as tie-breaks. Do not "fix" this back to a score sort. Parameters come from
-  `getRankingParamsBillions()`, which discounts a default quant below 4 bits (only Bonsai 27B today).
+  `getRankingParamsBillions()`, which halves the count for every two years
+  behind the newest release and discounts a default quant below 4 bits (only Bonsai 27B today).
 
 ### Other pieces
 
