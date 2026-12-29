@@ -74,6 +74,9 @@
   "openthai2.2-35b-a3b-wisp": {
     "Q4_K_M": 33.7
   },
+  "qwen4-35b-a3b-cyber-th": {
+    "Q4_K_M": 30.6
+  },
   "qwen4-35b-a3b-th": {
     "Q4_K_M": 33.6
   },

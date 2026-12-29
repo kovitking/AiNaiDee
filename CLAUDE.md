@@ -103,7 +103,7 @@ Package manager is **pnpm**, pinned to `11.1.3` via `packageManager`. Do not use
 | `pnpm build` | ~30s; emits `dist/client` + `dist/server/entry.mjs` |
 | `node dist/server/entry.mjs` | run the built site; `HOST` and `PORT` env, defaults `:4321` |
 | `pnpm preview` | serve the production build |
-| `pnpm test` | vitest, 351 tests across 11 files, ~1.5s |
+| `pnpm test` | vitest, 356 tests across 11 files, ~1.5s |
 | `pnpm packages:typecheck` | tsc on both workspace packages, <1s |
 | `pnpm check` | `astro check` over `src/`, `scripts/`, `tests/` — ~15s. **This is the only thing that typechecks `.astro` files and `src/**/*.ts`**; `packages:typecheck` covers neither |
 | `pnpm packages:build` | compiles `packages/compatibility` + `packages/models` to `dist/`, ~1.5s (not `runai`) |
@@ -214,7 +214,7 @@ Hardware support lives in lookup tables, not in detection logic — extend `GPU_
 
 ### Model catalog — `packages/models/src/index.ts`
 
-202 models (2026-12-29: upstream sync plus six Thai models), each a one-line entry in the `STATIC_MODELS` array (the README's "68+" is stale). The
+203 models (2026-12-29: upstream sync plus seven Thai models), each a one-line entry in the `STATIC_MODELS` array (the README's "68+" is stale). The
 module is longer than a headcount implies because sizes are **derived, not hand-written**:
 
 - `makeQuants(paramsB)` generates all 7 quantization levels (Q2_K → F16) from the parameter count,
@@ -246,6 +246,10 @@ speed term, which graded a comfortable fit as D; that divergence is intentional 
 `evaluateModelComplete` call, or a diffusion model silently falls back to the LLM path. Decision
 models (`useCase: ["decision"]`) take the same fit-only path: `getMemoryProfile()` derives
 `"decision"` for them, because one forward pass has no tok/s either.
+
+**N-gram / Engram tables are not VRAM.** llama.cpp reads them from disk, so `makeQuants(totalParams)`
+overstates memory for these models. Qwen 4 35B-A3B and its fine-tunes use `QWEN4_35B_QUANTS`, measured from
+the GGUF headers; Qwen 3.8 Flash Next, Hy4.1 Flash and DeepSeek V4.1 Flash still carry the estimate.
 
 **Variants** — `variantOf` names the catalog model that an entry is a repackaged or weight-edited build
 of (the Centillex `-TH` and `Wisp` builds). They are listed and graded normally but never become home

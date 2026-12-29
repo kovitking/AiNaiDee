@@ -191,7 +191,7 @@ describe("Thai builds and OCR models", () => {
   it("points every variantOf at a different model in the catalog", () => {
     const variants = models.filter((m) => m.variantOf);
     expect(variants.map((m) => m.id).sort()).toEqual([
-      "muse-glimmer-1.5-30b-th", "openthai2.2-35b-a3b-wisp", "qwen4-35b-a3b-th",
+      "muse-glimmer-1.5-30b-th", "openthai2.2-35b-a3b-wisp", "qwen4-35b-a3b-cyber-th", "qwen4-35b-a3b-th",
     ]);
     for (const m of variants) {
       expect(m.variantOf).not.toBe(m.id);
@@ -204,7 +204,21 @@ describe("Thai builds and OCR models", () => {
     expect(levels("muse-glimmer-1.5-30b-th")).toEqual(["Q4_K"]);
     expect(levels("qwen4-35b-a3b-th")).toEqual(["Q4_K_M"]);
     expect(levels("openthai2.2-35b-a3b-wisp")).toEqual(["Q4_K_M"]);
+    expect(levels("qwen4-35b-a3b-cyber-th")).toEqual(["Q4_K_M"]);
     expect(levels("typhoon-ocr2-2b")).toEqual(["Q4_K_M", "Q8_0", "F16"]);
+  });
+
+  // The n-gram table is most of the gap: on disk, but never loaded into VRAM.
+  it.each([
+    "qwen4-35b-a3b", "openthai2.2-35b-a3b", "openthai2.2-35b-a3b-wisp", "qwen4-35b-a3b-th", "qwen4-35b-a3b-cyber-th",
+  ])("%s fits a 24 GB card although its file does not", (id) => {
+    const model = byId(id);
+    const q4 = model.quants[getDefaultQuantIndex(model)]!;
+    expect(q4.diskGB).toBeGreaterThan(30);
+    const { status } = evaluateModelComplete(
+      q4.vramGB, makeHW({ estimatedVRAM: 24, systemRAM: 32, memoryBandwidth: 1008 }), model.paramsBillions, getEvaluationOptions(model),
+    );
+    expect(["can-run", "tight"]).toContain(status);
   });
 
   it("tags OCR models as vision but never as chat, and prefers the newer one", () => {
