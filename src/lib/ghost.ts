@@ -30,10 +30,19 @@ export const blogConfigured = api !== null;
 
 export async function getPosts(): Promise<GhostPost[]> {
   if (!api) return [];
-  return api.posts.browse({
-    limit: "all",
-    include: ["tags", "authors"],
-  }) as unknown as Promise<GhostPost[]>;
+  try {
+    const posts: unknown = await api.posts.browse({
+      limit: "all",
+      include: ["tags", "authors"],
+    });
+    if (Array.isArray(posts)) return posts as GhostPost[];
+    // Imperva answers automated clients with a 200 HTML challenge page, which
+    // the Ghost client turns into `undefined`. Seen from the deploy server.
+    console.warn(`[ghost] ${url} did not return a post list; building without posts`);
+  } catch (error) {
+    console.warn(`[ghost] ${url} is unreachable; building without posts`, error);
+  }
+  return [];
 }
 
 export async function getPost(slug: string): Promise<GhostPost | null> {
