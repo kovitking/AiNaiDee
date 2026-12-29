@@ -429,6 +429,10 @@ for what still needs converting) is:
   yet, so it never advertises a link that 404s. `NavHeader`'s language switcher uses the same
   `hasTranslation` prop to decide whether to render at all, and computes the other-locale URL with
   `astro:i18n`'s `getRelativeLocaleUrl`.
+- **Language is never chosen for the visitor.** `/` is Thai for everyone; there is no geo or
+  `Accept-Language` redirect, because Googlebot crawls mostly from the US and would stop seeing the
+  Thai pages. `LangSuggestion.astro` (rendered by `NavHeader` on Thai pages with `hasTranslation`)
+  offers `/en/` when `navigator.languages` has no Thai entry, and remembers being closed.
 - **Inline `<script>` blocks that need locale-aware text cannot just read it once at module load.**
   Astro's `ClientRouter` (view transitions) keeps the same script module alive across client-side
   navigations, so a `const` computed at the top of the script freezes to whichever language the

@@ -1,4 +1,5 @@
 ---
+import LangSuggestion from "@/components/LangSuggestion.astro";
 import Logo from "@/icons/logo.svg";
 import { getRelativeLocaleUrl } from "astro:i18n";
 import { useTranslations, type Lang } from "@/i18n/ui";
@@ -112,6 +113,8 @@ const activePath = pathWithoutLocale.replace(/\/$/, "") || "/";
     </div>
   </div>
 </nav>
+
+{lang === "th" && switchHref && <LangSuggestion href={switchHref} />}
 
 {/* Fullscreen mobile menu */}
 <div

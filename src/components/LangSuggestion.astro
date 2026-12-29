@@ -1,0 +1,72 @@
+---
+// Offers the English page to visitors whose browser does not list Thai. It only
+// suggests and never redirects: Googlebot crawls mostly from the US with an
+// English locale, so an automatic redirect would hide the Thai pages from it.
+//
+// English only on purpose: nobody who can read a Thai version ever sees this.
+interface Props {
+  /** The English counterpart of this page. */
+  href: string;
+}
+
+const { href } = Astro.props;
+---
+
+<div
+  id="lang-suggestion"
+  lang="en"
+  role="region"
+  aria-label="Language suggestion"
+  hidden
+  class="fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-md items-center justify-between gap-3 rounded-lg border border-edge bg-surface-raised py-2 pr-2 pl-4 text-sm text-secondary shadow-lg"
+>
+  <a
+    href={href}
+    hreflang="en"
+    class="py-1 text-primary underline decoration-accent underline-offset-4 transition-colors hover:text-accent"
+  >
+    View this site in English
+  </a>
+  <button
+    type="button"
+    aria-label="Dismiss language suggestion"
+    class="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded text-primary/70 transition-colors hover:text-accent"
+  >
+    <svg class="size-4" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+      <line x1="4" y1="4" x2="16" y2="16"></line>
+      <line x1="16" y1="4" x2="4" y2="16"></line>
+    </svg>
+  </button>
+</div>
+
+<script>
+  const DISMISSED_KEY = "ainaidee-lang-suggestion-dismissed";
+
+  // Storage throws when the visitor blocks site data; the bar still works then,
+  // it just cannot remember being closed.
+  function wasDismissed(): boolean {
+    try {
+      return localStorage.getItem(DISMISSED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  document.addEventListener("astro:page-load", () => {
+    const bar = document.getElementById("lang-suggestion");
+    if (!bar) return;
+
+    // Any Thai entry counts, not just the first: plenty of people in Thailand
+    // run an English OS with Thai as their second language.
+    const readsThai = navigator.languages.some((l) => /^th\b/i.test(l));
+    if (readsThai || wasDismissed()) return;
+
+    bar.hidden = false;
+    bar.querySelector("button")?.addEventListener("click", () => {
+      bar.hidden = true;
+      try {
+        localStorage.setItem(DISMISSED_KEY, "1");
+      } catch {}
+    });
+  });
+</script>
