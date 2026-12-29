@@ -74,7 +74,8 @@ const enAlternateURL = hasTranslation
       <>
         <link rel="alternate" hreflang="th" href={thAlternateURL.href} />
         <link rel="alternate" hreflang="en" href={enAlternateURL.href} />
-        <link rel="alternate" hreflang="x-default" href={thAlternateURL.href} />
+        {/* Everyone who searches in neither Thai nor English. */}
+        <link rel="alternate" hreflang="x-default" href={enAlternateURL.href} />
       </>
     )}
 

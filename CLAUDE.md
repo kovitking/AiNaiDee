@@ -424,7 +424,7 @@ for what still needs converting) is:
   `src/pages/models.astro` / `src/pages/en/models.astro` follow the same shape.
 - `Layout.astro` derives its `lang`/`locale` defaults from `Astro.currentLocale` (falls back to
   `"th"` for locale-agnostic routes like `/api/*`) and only emits `hreflang` `<link>` alternates
-  (`th`/`en`/`x-default`, `x-default` pointing at the Thai root) when a page passes
+  (`th`/`en`/`x-default`, `x-default` pointing at the English page) when a page passes
   `hasTranslation={true}` — omitted on every page that doesn't have a real translated counterpart
   yet, so it never advertises a link that 404s. `NavHeader`'s language switcher uses the same
   `hasTranslation` prop to decide whether to render at all, and computes the other-locale URL with
